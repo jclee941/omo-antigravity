@@ -4,7 +4,6 @@ import { classifyUltraworkInput } from "../runtime/senpi/classify-input.mjs";
 
 const HOOK_MARKER = "OMO_ULTRAWORK_HOOK_MARKER_V1";
 const MAX_TRANSCRIPT_BYTES = 256 * 1024;
-process.stdout.write(await buildHookOutput(parseInput(await readStdin())));
 
 async function buildHookOutput(input) {
   if (
@@ -100,14 +99,42 @@ async function wasInjectedForCurrentUserInput(transcriptPath) {
   return false;
 }
 
+const KEYWORD = String.raw`(?:mass[- ])?(?:ultrawork|ulw)(?:[-_](?:loop|plan|research|execute|mass))?`;
+const KOREAN_PART = String.raw`(?:\s*(?:모드|스킬|훅|키워드))`;
+// agy passes every user message to the hook. In these forms the message asks about the keyword,
+// reports on it or declines it, so it does not request the mode.
+const KEYWORD_IS_NOT_A_REQUEST = [
+  String.raw`\b(?:explain|describe|define|about|regarding)\s+(?:(?:what|how|why)\s+)?(?:(?:the|an?|this|that)\s+)?${KEYWORD}\b`,
+  String.raw`(?:^|[.!?]\s+)(?:is|are|was|does|did|can|could|should|will|would|has|what(?:'s|\s+(?:is|does|are))|how\s+(?:does|do|did|is)|why\s+(?:does|did|is|are)|when\s+(?:does|is|should))\s+(?:(?:the|an?|this|that)\s+)?${KEYWORD}\b`,
+  String.raw`\b${KEYWORD}(?:\s+mode)?\s+(?:is|isn't|was|wasn't|does|doesn't|did|didn't|means?|stands|works?|fails?|failed)\b`,
+  String.raw`\b${KEYWORD}\s+(?:hook|skill|keyword|trigger|directive|classifier|marker)\s+(?:is|isn't|was|wasn't|does|doesn't|did|didn't|never|always|won't|can't|cannot|keeps?|fails?|failed|works?|runs?|ran|fires?|fired|loads?|loaded|triggers?|triggered|injects?|injected|breaks?|broke)\b`,
+  String.raw`${KEYWORD}(?:(?:가|는|란|이란|라는)|${KOREAN_PART}(?:가|이|는|은|란))(?![가-힣])`,
+  String.raw`${KEYWORD}${KOREAN_PART}?\s*(?:뭐|뭔|뭣|무엇|무슨)\S{0,5}\s*[?？.!]*\s*$`,
+  String.raw`${KEYWORD}${KOREAN_PART}?(?:를|을|에\s*대해서?|\s*뭔지)?\s*(?:좀\s*)?(?:(?:설명|소개)\s*(?:좀\s*)?(?:해|부탁)|알려\s*[줘주줄])`,
+  String.raw`${KEYWORD}(?:\s*모드)?(?:를|을)?\s*(?:쓰면|켜면|사용하면|붙이면|하면)[^\n]*[?？]\s*$`,
+  String.raw`${KEYWORD}(?:\s*모드)?(?:은|는|을|를|도)?\s*(?:없이|말고|빼고|끄고|제외하고|(?:쓰|사용하|하|켜|돌리|걸|적용하|넣)지\s*(?:말|마|않|못))`,
+].map((source) => new RegExp(source, "gim"));
+
+const mention = new RegExp(KEYWORD, "i");
+const mask = text => "\x00".repeat(text.length);
+
+function maskInformationalMentions(visible) {
+  // Keep independent requests in the same message, including in the same sentence.
+  let text = visible.replace(/^\s*(?:what (?:does|is)|how does)\b[^.!?？\n]*[?？]/i, mask);
+  for (const pattern of KEYWORD_IS_NOT_A_REQUEST) {
+    text = text.replace(pattern, phrase => phrase.replace(mention, mask));
+  }
+  return text;
+}
+
 function isExplicitUltraworkRequest(value) {
   if (typeof value !== "string" || value.trimStart().startsWith("/omo:")) return false;
-  // The agy hook also receives informational questions in lastUserInput.
-  if (/^\s*(?:what (?:does|is)|how does)\b/i.test(value) && /[?？]\s*$/.test(value)) return false;
   const text = value.replace(/^\s*\/(?=ulw\b|ultrawork\b)/i, "");
-  if (/^\s*mulw(?:[\s:]|$)/i.test(text)) return true;
+  const tagged = /^\s*(?:mulw|mass[- ]+ulw|ulw|ultrawork)\s*[:,]/i.test(text);
+  // The native classifier recognizes standalone ulw; normalize the mass alias to that spelling.
+  const input = text.replace(/^(\s*)(?:mass[- ]+ulw|mulw)(?=[\s:]|$)/i, "$1ulw");
   return classifyUltraworkInput(
-    { text, source: "interactive", attribution: "user" },
+    { text: input, source: "interactive", attribution: "user", maskMentions: tagged ? undefined : maskInformationalMentions },
     { wasArmed: false, compactRearmPending: false },
   ).effective;
 }
@@ -123,3 +150,5 @@ function readStdin() {
     process.stdin.once("end", () => resolve(text));
   });
 }
+
+process.stdout.write(await buildHookOutput(parseInput(await readStdin())));

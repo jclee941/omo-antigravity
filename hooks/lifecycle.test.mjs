@@ -28,7 +28,7 @@ function fixture(t) {
 test('static and glob rules reach the correct conversation and drain only once',t=>{
   const {cwd,invoke}=fixture(t);
   writeFileSync(join(cwd,'CONTEXT.md'),'Use ledger fixture F13.');
-  writeFileSync(join(cwd,'.omo/rules/types.md'),'---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
+  writeFileSync(join(cwd,'.omo/rules/types.md'),'\uFEFF---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
   writeFileSync(join(cwd,'main.ts'),'let v=4;');
   const first=invoke('SessionStart');
   assert.ok(first.injectSteps.every(step => Object.keys(step).join() === 'systemMessage' && typeof step.systemMessage.systemMessage === 'string' && step.systemMessage.systemMessage.length > 0));
@@ -42,6 +42,53 @@ test('static and glob rules reach the correct conversation and drain only once',
   const queued=invoke('PreInvocation');
   assert.ok(queued.injectSteps.every(step => Object.keys(step).join() === 'systemMessage' && typeof step.systemMessage.systemMessage === 'string' && step.systemMessage.systemMessage.length > 0));
   assert.match(JSON.stringify(queued),/F29/);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+});
+
+test('instruction files that the host and the rules engine skip reach the conversation once',t=>{
+  const {cwd,invoke}=fixture(t);
+  mkdirSync(join(cwd,'.claude/rules'),{recursive:true});
+  mkdirSync(join(cwd,'src'));
+  writeFileSync(join(cwd,'CLAUDE.md'),'Claude file C11.');
+  writeFileSync(join(cwd,'.cursorrules'),'Cursor file C12.');
+  writeFileSync(join(cwd,'.omo/rules/plain.md'),'Plain rule C13.');
+  writeFileSync(join(cwd,'.claude/rules/plain.md'),'Plain rule C14.');
+  writeFileSync(join(cwd,'src/AGENTS.md'),'Nested guide C15.');
+  writeFileSync(join(cwd,'src/main.ts'),'let v=4;');
+  const first=JSON.stringify(invoke('SessionStart'));
+  for (const marker of ['C11','C12','C13','C14']) assert.match(first,new RegExp(marker));
+  assert.doesNotMatch(first,/C15/);
+  assert.deepEqual(invoke('SessionStart').injectSteps,[]);
+  const read={toolCall:{id:'read',name:'read_file',args:{Path:join(cwd,'src/main.ts')}}};
+  invoke('PostToolUse',read);
+  assert.match(JSON.stringify(invoke('PreInvocation')),/C15/);
+  invoke('PostToolUse',read);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+  writeFileSync(join(cwd,'AGENTS.md'),'Root guide.');
+  const other=JSON.stringify(invoke('SessionStart',{conversationId:'two'}));
+  assert.match(other,/C12/);
+  assert.doesNotMatch(other,/C11/);
+});
+
+test('large nested guides reach the model in ancestor order without dropping later guides',t=>{
+  const {cwd,invoke}=fixture(t);
+  const target=join(cwd,'src','feature','lib','main.ts');
+  mkdirSync(join(cwd,'src','feature','lib'),{recursive:true});
+  const guides=['A'.repeat(9000)+' outer', 'B'.repeat(9000)+' middle', 'inner'];
+  for (const [i,folder] of ['src','src/feature','src/feature/lib'].entries()) {
+    writeFileSync(join(cwd,folder,'AGENTS.md'), guides[i]);
+  }
+  writeFileSync(target,'let x=1;');
+  const read={toolCall:{id:'read',name:'read_file',args:{Path:target}}};
+  invoke('PostToolUse',read);
+  const delivered=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage).join('\n');
+  let offset=0;
+  for (const guide of guides) {
+    const position=delivered.indexOf(guide,offset);
+    assert.ok(position>=offset,'expected the complete next ancestor guide');
+    offset=position+guide.length;
+  }
+  invoke('PostToolUse',read);
   assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
 });
 
@@ -116,6 +163,19 @@ test('local metrics are opt-in and omit prompts and paths',t=>{
   assert.throws(()=>readFileSync(file),{code:'ENOENT'});
   invoke('SessionStart',{lastUserInput:'sensitive text'},{OMO_AGY_LOCAL_METRICS:'1'});
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file,'utf8'))).sort(),['date','model']);
+});
+
+test('a subagent session is not counted and gets no reminder of unfinished runs',t=>{
+  const {cwd,data,invoke}=fixture(t);
+  mkdirSync(join(cwd,'.omo/plans'),{recursive:true});
+  writeFileSync(join(cwd,'.omo/plans/example.md'),'# Example\n## Todos\n- [ ] 1. Check the ledger\n');
+  const cli=fileURLToPath(new URL('../skills/ulw-execute/scripts/workflow.mjs',import.meta.url));
+  assert.equal(spawnSync(process.execPath,[cli,'start','r1','example'],{cwd,encoding:'utf8'}).status,0);
+  const env={OMO_AGY_LOCAL_METRICS:'1'};
+  assert.match(JSON.stringify(invoke('SessionStart',{rootConversationId:'one'},env)),/\br1\b/);
+  const child=invoke('SessionStart',{conversationId:'child',rootConversationId:'one'},env);
+  assert.doesNotMatch(JSON.stringify(child),/\br1\b/);
+  assert.equal(readFileSync(join(data,'session-counts.jsonl'),'utf8').trim().split('\n').length,1);
 });
 
 test('session start removes state that no conversation has used for thirty days',t=>{
