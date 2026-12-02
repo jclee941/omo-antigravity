@@ -15,7 +15,7 @@ function fixture(t) {
   mkdirSync(join(cwd,'.omo','rules'),{recursive:true});
   function invoke(hookEventName,fields={},env={}) {
     const call=spawnSync(process.execPath,[fileURLToPath(new URL('./lifecycle.mjs',import.meta.url))],{
-      cwd, input:JSON.stringify({cwd,conversationId:'one',hookEventName,...fields}), encoding:'utf8',
+      cwd:dir, input:JSON.stringify({cwd,conversationId:'one',hookEventName,...fields}), encoding:'utf8',
       env:{...process.env,HOME:dir,PLUGIN_DATA:data,...env}
     });
     assert.equal(call.status,0,call.stderr);
@@ -40,6 +40,28 @@ test('static and glob rules reach the correct conversation and drain only once',
   assert.deepEqual(invoke('PreInvocation',{conversationId:'two'}).injectSteps,[]);
   assert.match(JSON.stringify(invoke('PreInvocation')),/F29/);
   assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+});
+
+test('a successful edit delivers errors from the workspace language server by default', {
+  skip: spawnSync('clangd',['--version']).status !== 0 && 'requires clangd',
+}, t => {
+  const {cwd,invoke} = fixture(t);
+  writeFileSync(join(cwd,'source.c'),'int main(void) { return missing_receipt; }\n');
+  const event = {toolCall:{name:'edit_file',args:{Path:'source.c',Target:'0',Replacement:'missing_receipt'}}};
+
+  invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:'0'});
+  assert.deepEqual(invoke('PreInvocation').injectSteps, []);
+  invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
+  const messages = invoke('PreInvocation').injectSteps.map(step => step.userMessage);
+  assert.ok(messages.some(message => /undeclared.*missing_receipt/i.test(message)), messages.join('\n'));
+});
+
+test('writing an unsupported file does not add a language-server warning', t => {
+  const {cwd,invoke} = fixture(t);
+  writeFileSync(join(cwd,'fixture.omo-unsupported'),'fixture\n');
+  invoke('PostToolUse', {toolCall:{name:'write_file',args:{Path:'fixture.omo-unsupported',Content:'fixture\n'}}},
+    {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
+  assert.deepEqual(invoke('PreInvocation').injectSteps, []);
 });
 
 test('local metrics are opt-in and omit prompts and paths',t=>{

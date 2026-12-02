@@ -9,4 +9,4 @@ Discover the tools of the installed plugin's `omo_lsp` MCP server in Antigravity
 
 Read-only navigation can run immediately. For a requested bulk rename, first resolve the symbol and inspect its references. Review the proposed edits and exercise the affected entry point. Preserve uncommitted changes. If the server reports a missing language executable or startup problem, use the lsp-setup skill to identify the needed installation or configuration. A missing server must not be described as a clean diagnostic result.
 
-The packaged daemon supports local clients as well as MCP. The optional edit-time diagnostics hook is enabled with `OMO_AGY_EDIT_DIAGNOSTICS=1` in the launching environment. It can start the project's configured language server.
+The packaged daemon supports local clients as well as MCP. Native file writes and edits request diagnostics by default and deliver findings on the next model call. Set `OMO_AGY_EDIT_DIAGNOSTICS=0` in the launching environment to turn off automatic diagnostics.

@@ -31,7 +31,7 @@ In an Antigravity conversation, type `$` to open the skill picker, select `omo:e
 ## Use it
 
 - **Coding.** Enter `ulw: fix the failing configuration test, trace the loader, run the test and review the diff`. The hook loads the ultrawork workflow. The lead can delegate discovery, implementation and review to different agents.
-- **Navigation.** Enter `/omo:lsp Find the definition of the symbol used at this file and position`. The plugin's language-server MCP exposes diagnostics, symbols, definition, references, rename and format operations. Install a language server for the project's language if needed.
+- **Navigation and diagnostics.** Enter `/omo:lsp Find the definition of the symbol used at this file and position`. After a native file edit, the hook sends language-server findings to the next model call. Set `OMO_AGY_EDIT_DIAGNOSTICS=0` to turn off automatic checks. On-demand diagnostics and navigation remain available through the plugin's MCP server.
 - **Persistent work.** Use `/omo:ulw-plan` to draft a plan, then `/omo:ulw-execute` or `/omo:ulw-loop` to run it. The workspace ledger records task ownership, transitions, blockers and verification receipts. A later session can inspect and resume the run.
 - **Teams.** Use `/omo:teammode` for a team with named owners. Antigravity runs the subagents. The local team roster and messages help the lead resume coordination.
 - **Git, GitHub, browser and data.** Use `/omo:git`, `/omo:github`, `/omo:browser` and `/omo:data-scientist`. The skills identify their own tool and authentication requirements. GitHub writes require user authorization; attaching to personal Chrome may require approval.

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, isAbsolute } from 'node:path';
+import { join, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
@@ -66,16 +66,18 @@ function commentFeedback(input, file) {
 }
 
 async function diagnostics(event, file, data) {
-  if (file.name === 'read' || process.env.OMO_AGY_EDIT_DIAGNOSTICS !== '1') return '';
+  if (file.name === 'read' || process.env.OMO_AGY_EDIT_DIAGNOSTICS === '0') return '';
   const { callDiagnosticsViaDaemon } = await import('../runtime/lsp/client.js');
   const { contextFor } = await import('../runtime/lsp-context.mjs');
-  const {resolve} = await import('node:path');
+  const filePath = resolve(event.cwd,file.path);
   process.env.OMO_LSP_DAEMON_DIR = join(data, 'lsp');
-  const result = await callDiagnosticsViaDaemon(resolve(event.cwd,file.path), { context:contextFor(event.cwd), requestTimeoutMs:4000 });
-  if (result.isError || result.details?.totalDiagnostics > 0) {
-    return 'LSP diagnostics for the edited file:\n' + result.content.map(i => i.text ?? '').join('\n').slice(0, 4000);
-  }
-  return '';
+  const result = await callDiagnosticsViaDaemon(filePath, {
+    context:contextFor(event.cwd), signal:AbortSignal.timeout(6000)
+  });
+  if (result.details?.errorKind === 'missing_dependency') return '';
+  if (!result.isError && !(result.details?.totalDiagnostics > 0)) return '';
+  const messages = result.content.map(item => item.text ?? '').join('\n').slice(0, 4000);
+  return `LSP ${result.isError ? 'check failed' : 'diagnostics'} for ${filePath}:\n${messages}`;
 }
 
 function activeRuns(cwd) {
