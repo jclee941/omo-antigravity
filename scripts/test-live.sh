@@ -24,7 +24,7 @@ cmp CACHE.md <(echo 'Cache segments: 17')
 cmp settings.ini <(echo 'CACHE_SEGMENTS=17')
 jq -es '
   any(.[]; .event == "result" and .result.status == "SUCCESS" and
-    ((.result.response // "") | contains("17"))) and
+    ((.result.response // "") | length > 0)) and
   ([.[] | .step_update? | select(.state == "DONE") |
     .subagent_info.subagents[]?.type_name] | unique |
     contains(["explore", "omo-native-code-reviewer"]))

@@ -45,7 +45,7 @@ The recorded audit opened with **Verdict: FAIL** and recommended evaluating the 
 
 ```sh
 bash scripts/smoke-test.sh
-node --test hooks/*.test.mjs skills/ulw-execute/scripts/workflow.test.mjs
+node --test hooks/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
 ```
 
 The smoke test uses Bash, jq, Node and agy in a temporary profile without a model login. After installing in a signed-in profile, `bash scripts/test-live.sh` exercises an actual file edit and two named subagents using a disposable workspace and your configured account. Model-backed behavior also depends on host tool permissions.
