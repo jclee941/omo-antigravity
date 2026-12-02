@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Antigravity port: keep the diagnostic MCP tools available on hosts without Git Bash.
 
 // src/cli.ts
 import { argv, stderr } from "node:process";
@@ -486,8 +487,6 @@ async function handleGitBashMcpRequest(input, options = {}) {
   return errorResponse(id, -32601, "Method not found");
 }
 async function runMcpStdioServer(input, output, options = {}) {
-  if (!canRunGitBash(options))
-    return;
   await runJsonRpcStdioServer({
     input,
     output,
