@@ -17,6 +17,7 @@ function roster(header, events) {
       case 'bind':
         member.conversationId = event.conversationId
         member.status = 'active'
+        delete member.reason
         break
       case 'report': member.status = 'reported'; member.evidence = event.detail; break
       case 'block': member.status = 'blocked'; member.reason = event.detail; break
