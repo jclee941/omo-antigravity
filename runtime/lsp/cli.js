@@ -7059,7 +7059,7 @@ function spawnDaemonProcess(paths, deps = {}) {
     const executable = deps.resolveExecutable?.() ?? resolveDaemonNodeExecutable();
     const child = spawnDaemonChild(executable, [paths.cliPath, "daemon"], {
       detached: true,
-      stdio: ["ignore", logFd, logFd],
+      stdio: ["ignore", logFd, logFd, "ipc"],
       windowsHide: true,
       env: { ...process.env, BUN_BE_BUN: "1" }
     });
@@ -7069,6 +7069,7 @@ function spawnDaemonProcess(paths, deps = {}) {
 `);
       closeSync4(logFd);
     });
+    child.channel?.unref();
     child.unref();
   } catch (error) {
     closeSync4(logFd);
@@ -7524,10 +7525,15 @@ async function runMcpStdioProxy(options = {}) {
       ...options.homeDir === undefined ? {} : { homeDir: options.homeDir }
     };
     const context = options.context ?? createStandaloneMcpRequestContext(contextInput);
+    const ensure = options.ensure ?? ensureLeasedDaemon;
+    let warmup;
     const callOptions = {
       paths,
       context,
-      ...options.ensure ? { ensure: options.ensure } : {},
+      ensure: async (paths2, signal) => {
+        await warmup;
+        return ensure(paths2, signal);
+      },
       signal: lifecycleController.signal
     };
     await runJsonRpcStdioServer({
@@ -7537,6 +7543,13 @@ async function runMcpStdioProxy(options = {}) {
       parentWatchdog: options.parentWatchdog ?? {},
       handler: (request, requestOptions) => {
         clearStartupWatchdog();
+        if (!warmup && !lifecycleController.signal.aborted && isPlainRecord(request) &&
+            typeof request["method"] === "string" && Object.hasOwn(request, "id")) {
+          warmup = ensure(paths, lifecycleController.signal).catch(() => {
+            // A speculative failure must not put the first tool call in cooldown.
+            failedSpawnUntil.delete(paths.socket);
+          });
+        }
         return runWithRequestContext(context, () => handleProxyRequest(request, requestOptions));
       },
       handlerOptions: callOptions,
@@ -7549,6 +7562,7 @@ async function runMcpStdioProxy(options = {}) {
     if (!startupExpired || !isPrematureCloseError(error))
       throw error;
   } finally {
+    lifecycleController.abort();
     if (startupTimer !== undefined)
       clearTimeout(startupTimer);
     input.removeListener("end", abortFromInput);
@@ -7804,6 +7818,7 @@ function defaultLog(message) {
 var DEFAULT_IDLE_SHUTDOWN_MS = 30 * 60000;
 var DEFAULT_IDLE_CHECK_INTERVAL_MS = 60000;
 async function startDaemonServer(paths, options = {}) {
+  const hasBootstrapChannel = process.channel != null;
   const idleShutdownMs = options.idleShutdownMs ?? DEFAULT_IDLE_SHUTDOWN_MS;
   const idleCheckIntervalMs = options.idleCheckIntervalMs ?? DEFAULT_IDLE_CHECK_INTERVAL_MS;
   const lease = await acquireStartupLease(paths, (token) => pingDaemon(paths, token));
@@ -7896,6 +7911,18 @@ async function startDaemonServer(paths, options = {}) {
     close().then(() => process.exit(0));
   }
   installSignalHandlers(close);
+  if (hasBootstrapChannel) {
+    // The proxy can exit before its socket lease attaches. A daemon it started
+    // must not fall back to the idle timeout if it has never had a lease.
+    const onBootstrapDisconnect = () => {
+      if (!everLeased)
+        close().then(() => process.exit(0));
+    };
+    if (process.connected)
+      process.once("disconnect", onBootstrapDisconnect);
+    else
+      onBootstrapDisconnect();
+  }
   return { server, close };
 }
 async function respond(socket, message, token, owner, activeRequests, attachLease) {

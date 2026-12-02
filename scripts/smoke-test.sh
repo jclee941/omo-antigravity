@@ -46,10 +46,43 @@ jq -nc '{jsonrpc:"2.0",method:"notifications/roots/list_changed"},
   {jsonrpc:"2.0",method:"tools/call",params:{name:"status",arguments:{}}},
   {jsonrpc:"2.0",id:2,method:"tools/list"}' > "$scratch/mcp-input.jsonl"
 for server in "$installed/runtime/lsp/cli.js" "$installed/runtime/git-bash/cli.mjs"; do
-  env -i HOME="$scratch/home" PATH="$PATH" OMO_LSP_DAEMON_DIR="$scratch/lsp" \
+  timeout -k 1s 10s env -i HOME="$scratch/home" PATH="$PATH" OMO_LSP_DAEMON_DIR="$scratch/lsp" \
     node "$server" mcp < "$scratch/mcp-input.jsonl" | jq -es '
     map(.id) == [1, 2] and (.[0].result.serverInfo.name | length > 0) and
     (.[1].result.tools | length > 0)' >/dev/null
+  if [[ "$server" == "$installed/runtime/lsp/cli.js" ]]; then
+    (
+      coproc LSP_MCP {
+        exec timeout -k 1s 10s env -i HOME="$scratch/home" PATH="$PATH" OMO_LSP_DAEMON_DIR="$scratch/lsp" \
+          node "$server" mcp
+      }
+      mcp_pid=$LSP_MCP_PID in_fd=${LSP_MCP[1]} out_fd=${LSP_MCP[0]}
+      trap 'exec {in_fd}>&-; wait "$mcp_pid" || :' EXIT
+      jq -c 'select(.id == 1)' "$scratch/mcp-input.jsonl" >&"$in_fd"
+      IFS= read -r -t 2 response <&"$out_fd"
+      jq -e '.id == 1 and .result.serverInfo.name == "lsp"' <<< "$response" >/dev/null
+
+      deadline=$((SECONDS + 3))
+      shopt -s nullglob
+      while :; do
+        pid_files=("$scratch/lsp"/v*/daemon.pid)
+        if ((${#pid_files[@]} == 1)) && IFS= read -r daemon_pid < "${pid_files[0]}"; then
+          break
+        fi
+        if ((SECONDS >= deadline)); then
+          echo "LSP MCP did not start a daemon after initialize" >&2
+          exit 1
+        fi
+        sleep 0.05
+      done
+      [[ "$daemon_pid" =~ ^[1-9][0-9]*$ ]]
+      kill -0 "$daemon_pid"
+      exec {in_fd}>&-
+      trap - EXIT
+      wait "$mcp_pid"
+      timeout -k 1s 5s tail --pid="$daemon_pid" -f /dev/null
+    )
+  fi
 done
 handler="$installed/hooks/ultrawork.mjs"
 node --check "$handler"
