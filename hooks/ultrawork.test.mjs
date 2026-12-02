@@ -30,6 +30,47 @@ test("does not inject for ordinary mentions, non-text fields, or later invocatio
   }
 });
 
+test("stays quiet when the keyword is the topic of the message or is declined", () => {
+  for (const lastUserInput of [
+    "Explain ultrawork",
+    "Tell me about ulw",
+    "Is ulw enabled?",
+    "Can you describe what ulw mode is",
+    "the ulw-loop skill fails, why?",
+    "the ulw hook injected twice, check hooks/ultrawork.mjs",
+    "ulw가 뭐야?",
+    "ulw 뭐임",
+    "ultrawork 모드 설명해줘",
+    "ulw 쓰면 뭐가 달라져?",
+    "ulw 쓰지 말고 그냥 답해",
+    "ulw 없이 간단히 고쳐",
+  ]) {
+    assert.deepEqual(JSON.parse(runHook({ invocationNum: 0, lastUserInput }).stdout), {}, lastUserInput);
+  }
+});
+
+test("starts when the keyword directs the work, with a distinct instruction for mass forms", () => {
+  const instruction = (lastUserInput) =>
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput }).stdout).injectSteps?.[0].systemMessage.systemMessage ?? "";
+  const plain = instruction("ulw: split this job");
+  for (const lastUserInput of [
+    "ULW fix the failing test",
+    "fix the test. ulw",
+    "ulw로 이 버그 고쳐줘",
+    "이거 ulw 로 진행해",
+    "ulw: explain why the loader fails and fix it",
+    "ulw 왜 빌드가 깨지는지 찾아서 고쳐줘",
+    "use ulw-loop to finish the migration",
+  ]) {
+    assert.equal(instruction(lastUserInput), plain, lastUserInput);
+  }
+  assert.match(plain, new RegExp(marker));
+  for (const lastUserInput of ["mass-ulw: split this job", "mass ulw split this job", "mulw: split this job"]) {
+    assert.match(instruction(lastUserInput), new RegExp(marker), lastUserInput);
+    assert.notEqual(instruction(lastUserInput), plain, lastUserInput);
+  }
+});
+
 test("deduplicates a reset invocationNum within the same user turn", () => {
   withTranscript(
     [
