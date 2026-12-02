@@ -5,8 +5,6 @@ tools:
   - read_file
   - write_file
   - edit_file
-  - grep_search
-  - list_dir
   - run_command
   - send_message
   - invoke_subagent

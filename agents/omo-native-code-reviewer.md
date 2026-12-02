@@ -3,8 +3,6 @@ name: omo-native-code-reviewer
 description: "OmO Native code-quality reviewer for ulw-loop final gates. Audits diffs, tests, and risk, then writes an artifact-backed review report."
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - run_command
   - write_file
 mainAgent: false

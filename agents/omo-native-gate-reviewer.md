@@ -3,8 +3,6 @@ name: omo-native-gate-reviewer
 description: "OmO Native final gate reviewer for ulw-loop. Re-audits executor, code review, and QA artifacts before final approval and writes the gate report."
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - run_command
   - write_file
 mainAgent: false

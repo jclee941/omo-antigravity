@@ -3,8 +3,6 @@ name: omo-native-qa-executor
 description: "OmO Native manual QA executor for ulw-loop final gates. Runs real scenarios and records artifact-backed surface evidence."
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - run_command
   - write_file
 mainAgent: false

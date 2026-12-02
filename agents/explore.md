@@ -3,12 +3,11 @@ name: explore
 description: "Contextual grep for codebases. Answers \"Where is X?\", \"Which file has Y?\", \"Find the code that does Z\". Fire multiple in parallel for broad searches. Specify thoroughness: \"quick\" for basic, \"medium\" for moderate, \"very thorough\" for comprehensive analysis."
 tools:
   - read_file
-  - grep_search
-  - list_dir
+  - run_command
 mainAgent: false
 subagent: true
 model: flash
-commandExecutionPolicy: off
+commandExecutionPolicy: sandbox
 inheritMcp: false
 inheritCustomizations: false
 ---
@@ -75,4 +74,4 @@ Your response has **FAILED** if:
 
 ## Antigravity discovery
 
-Use list_dir, grep_search and read_file for independent lookups. Trace definitions and callers to confirm meaning. Return findings as message text. A lookup that the active tools cannot perform is an evidence gap.
+Use run_command only for read-only listing and search (ls, find, rg or grep) and never to change files. When the caller names the exact file, read it with read_file without running a command. Trace definitions and callers to confirm meaning. Return findings as message text. A lookup that the active tools cannot perform is an evidence gap.

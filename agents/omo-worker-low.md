@@ -3,8 +3,6 @@ name: omo-worker-low
 description: Implement a narrow and well-specified edit with minimal coordination.
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - write_file
   - edit_file
   - run_command

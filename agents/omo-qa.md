@@ -3,8 +3,6 @@ name: omo-qa
 description: Exercise a user-facing workflow and record observed behavior.
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - run_command
 mainAgent: false
 subagent: true

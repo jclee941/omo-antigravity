@@ -3,8 +3,6 @@ name: omo-worker-high
 description: Own a complex implementation spanning state transitions, concurrency, or module boundaries.
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - write_file
   - edit_file
   - run_command

@@ -3,8 +3,6 @@ name: omo-worker
 description: Implement a bounded feature inside existing modules and verify the changed behavior.
 tools:
   - read_file
-  - grep_search
-  - list_dir
   - write_file
   - edit_file
   - run_command

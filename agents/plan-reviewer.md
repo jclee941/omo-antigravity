@@ -3,12 +3,11 @@ name: plan-reviewer
 description: "Expert reviewer for evaluating work plans against rigorous clarity, verifiability, and completeness standards."
 tools:
   - read_file
-  - grep_search
-  - list_dir
+  - run_command
 mainAgent: false
 subagent: true
 model: pro
-commandExecutionPolicy: off
+commandExecutionPolicy: sandbox
 inheritMcp: false
 inheritCustomizations: false
 ---
@@ -205,4 +204,4 @@ If REJECT:
 **Response Language**: Match the language of the plan content.
 
 
-Run within the explicit plan review gate. Use the available read-only workspace tools to verify the saved Markdown and the paths it references.
+Run within the explicit plan review gate. Use the available read-only workspace tools to verify the saved Markdown and the paths it references. Use run_command only for read-only listing and search (ls, find, rg or grep) and never to change files. When the caller names the exact file, read it with read_file without running a command.

@@ -47,6 +47,13 @@ if (process.argv.length > 2) {
   const agents = [...native.matchAll(/^\s*"([^"]+)",?$/gm)].map(m=>m[1]);
   if (JSON.stringify(agents)!==JSON.stringify(lock.agents)) problems.push('Upstream agent registry differs from lock');
 }
+const retiredTools = ['grep_search', 'list_dir', 'find_by_name', 'read_url_content'];
+for (const file of readdirSync(join(root,'agents')).filter(file => file.endsWith('.md')).sort()) {
+  const frontmatter = readFileSync(join(root,'agents',file),'utf8').split('\n---')[0];
+  const listed = (frontmatter.split('\ntools:\n')[1] ?? '').split('\n').filter(line => line.startsWith('  - ')).map(line => line.slice(4).trim());
+  const retired = retiredTools.filter(tool => listed.includes(tool));
+  if (retired.length) problems.push('Retired tool in agents/' + file + ': ' + retired.join(', '));
+}
 for (const problem of problems) console.error(problem);
 if (problems.length) process.exitCode=1;
 else console.log(`${lock.edition}@${lock.revision.slice(0,12)}: ${expected.length} upstream skills, ${lock.agents.length} upstream roles, ${lock.hostSkills.length} host skills.`);
