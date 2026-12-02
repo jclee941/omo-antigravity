@@ -109,7 +109,7 @@ async function handle(event, data) {
         notice = await checkForUpdate({checkout:process.env.OMO_AGY_UPDATE_CHECKOUT,dataDir:data});
       }
       const messages = [rules, notice, runs.length ? 'Unfinished OmO runs in this workspace: '+runs.map(r => r.runId).join(', ')+'. Use the execution skill to inspect or resume one when requested.' : ''].filter(Boolean);
-      return {injectSteps: messages.map(userMessage => ({userMessage}))};
+      return {injectSteps: messages.map(text => ({systemMessage: {systemMessage: text}}))};
     }
     case 'PostToolUse': {
       if (event.error) return {};
@@ -122,7 +122,7 @@ async function handle(event, data) {
       return {};
     }
     case 'PreInvocation':
-      return {injectSteps:drainNotes(directory).map(userMessage => ({userMessage}))};
+      return {injectSteps:drainNotes(directory).map(text => ({systemMessage: {systemMessage: text}}))};
     case 'Stop': {
       if (!event.fullyIdle || event.continuationActive || event.executionNum > 0 || event.terminationReason !== 'NO_TOOL_CALL') return {};
       const requested = /^\s*(?:\/omo:|\/)?(?:ulw-loop|ulw-execute)\s+(?:resume\s+)?([a-z0-9][a-z0-9_-]*)(?=\s|$)/i.exec(event.lastUserInput ?? '');

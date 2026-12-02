@@ -31,6 +31,7 @@ test('static and glob rules reach the correct conversation and drain only once',
   writeFileSync(join(cwd,'.omo/rules/types.md'),'---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
   writeFileSync(join(cwd,'main.ts'),'let v=4;');
   const first=invoke('SessionStart');
+  assert.ok(first.injectSteps.every(step => Object.keys(step).join() === 'systemMessage' && typeof step.systemMessage.systemMessage === 'string' && step.systemMessage.systemMessage.length > 0));
   assert.match(JSON.stringify(first),/F13/);
   assert.doesNotMatch(JSON.stringify(first),/F29/);
   const event={toolCall:{id:'test',name:'read_file',args:{Path:join(cwd,'main.ts')}}};
@@ -38,7 +39,9 @@ test('static and glob rules reach the correct conversation and drain only once',
   assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
   assert.deepEqual(invoke('PostToolUse',event),{});
   assert.deepEqual(invoke('PreInvocation',{conversationId:'two'}).injectSteps,[]);
-  assert.match(JSON.stringify(invoke('PreInvocation')),/F29/);
+  const queued=invoke('PreInvocation');
+  assert.ok(queued.injectSteps.every(step => Object.keys(step).join() === 'systemMessage' && typeof step.systemMessage.systemMessage === 'string' && step.systemMessage.systemMessage.length > 0));
+  assert.match(JSON.stringify(queued),/F29/);
   assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
 });
 
@@ -52,7 +55,7 @@ test('a successful edit delivers errors from the workspace language server by de
   invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:'0'});
   assert.deepEqual(invoke('PreInvocation').injectSteps, []);
   invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
-  const messages = invoke('PreInvocation').injectSteps.map(step => step.userMessage);
+  const messages = invoke('PreInvocation').injectSteps.map(step => step.systemMessage.systemMessage);
   assert.ok(messages.some(message => /undeclared.*missing_receipt/i.test(message)), messages.join('\n'));
 });
 
