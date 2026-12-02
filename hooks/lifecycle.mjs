@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
 
-function runRules(event, input) {
+function runRules(event, input, timeout = 3000) {
   const action = event === 'SessionStart' ? 'session-start' : 'post-tool-use';
   const child = spawnSync(process.execPath, [installed('runtime/rules/cli.mjs'), 'hook', action], {
-    input: JSON.stringify(input), encoding: 'utf8', timeout: 3000, maxBuffer: 128 * 1024,
+    input: JSON.stringify(input), encoding: 'utf8', timeout, maxBuffer: 128 * 1024,
     env: { ...process.env, CODEX_RULES_DISABLE_BUNDLED: '1' }
   });
   if (child.status !== 0) throw new Error('Project rules engine failed: ' + (child.error?.message ?? child.stderr?.slice(0, 300)));
@@ -61,14 +61,35 @@ function removeIdleState(data) {
   }
 }
 
-function editedFile(event) {
+const MAX_LSP_EDITED_FILES = 5;
+
+// The LSP MCP server edits files itself. agy 1.5.22 and later pass its reply, which lists them.
+function lspEditedFiles(event, args) {
+  if (args.ServerName !== 'omo_lsp' || !['rename', 'format'].includes(args.ToolName)) return [];
+  const paths = new Set();
+  if (typeof event.result === 'string' && args.ToolName === 'rename') {
+    if (!/^Applied \d+ edit\(s\) to \d+ file\(s\):$/m.test(event.result)) return [];
+    for (const [, path] of event.result.matchAll(/^  - (.+)$/gm)) {
+      if (isAbsolute(path)) paths.add(path);
+      if (paths.size === MAX_LSP_EDITED_FILES) break;
+    }
+  } else {
+    if (typeof event.result === 'string' && !/^Formatted /m.test(event.result)) return [];
+    if (typeof args.Arguments?.filePath === 'string') paths.add(args.Arguments.filePath);
+  }
+  return Array.from(paths, path => ({name:'edit', path, args:{}, byLanguageServer:true}));
+}
+
+function touchedFiles(event) {
   const {name, args} = event.toolCall ?? {};
-  if (!args || !['read_file', 'edit_file', 'write_file'].includes(name) || typeof args.Path !== 'string') return;
-  return {name: {read_file:'read', edit_file:'edit', write_file:'write'}[name], path: args.Path, args};
+  if (!args) return [];
+  if (name === 'call_mcp_tool') return lspEditedFiles(event, args);
+  if (!['read_file', 'edit_file', 'write_file'].includes(name) || typeof args.Path !== 'string') return [];
+  return [{name: {read_file:'read', edit_file:'edit', write_file:'write'}[name], path: args.Path, args}];
 }
 
 function commentFeedback(input, file) {
-  if (file.name === 'read') return '';
+  if (file.name === 'read' || file.byLanguageServer) return '';
   const tool = file.name === 'write' ? 'Write' : 'Edit';
   const payload = { ...input, tool_name: tool, tool_input: file.name === 'write'
     ? {file_path:file.path, content:file.args.Content}
@@ -79,14 +100,14 @@ function commentFeedback(input, file) {
   return result.status === 2 ? 'Comment checker feedback:\n' + (result.stderr || result.stdout).slice(0, 4000) : '';
 }
 
-async function diagnostics(event, file, data) {
-  if (file.name === 'read' || process.env.OMO_AGY_EDIT_DIAGNOSTICS === '0') return '';
+async function diagnostics(event, file, data, signal) {
+  if (process.env.OMO_AGY_EDIT_DIAGNOSTICS === '0') return '';
   const { callDiagnosticsViaDaemon } = await import('../runtime/lsp/client.js');
   const { contextFor } = await import('../runtime/lsp-context.mjs');
   const filePath = resolve(event.cwd,file.path);
   process.env.OMO_LSP_DAEMON_DIR = join(data, 'lsp');
   const result = await callDiagnosticsViaDaemon(filePath, {
-    context:contextFor(event.cwd), signal:AbortSignal.timeout(6000)
+    context:contextFor(event.cwd), signal
   });
   if (result.details?.errorKind === 'missing_dependency') return '';
   if (!result.isError && !(result.details?.totalDiagnostics > 0)) return '';
@@ -128,12 +149,23 @@ async function handle(event, data) {
     }
     case 'PostToolUse': {
       if (event.error) return {};
-      const file = editedFile(event);
-      if (!file) return {};
-      const normalized = {...input, tool_name:file.name, tool_use_id:event.toolCall.id ?? String(event.stepIdx), tool_input:{path:file.path}};
-      queueNote(directory,runRules('PostToolUse',normalized));
-      queueNote(directory,commentFeedback(input,file));
-      queueNote(directory,await diagnostics(event,file,data));
+      // Finish the entire batch within agy's 12-second PostToolUse timeout.
+      const deadline = Date.now() + 10500;
+      const edited = [];
+      for (const [index, file] of touchedFiles(event).entries()) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const toolUse = (event.toolCall.id ?? String(event.stepIdx)) + (index ? ':' + index : '');
+        queueNote(directory,runRules('PostToolUse',{...input, tool_name:file.name, tool_use_id:toolUse, tool_input:{path:file.path}}, Math.min(3000, remaining)));
+        queueNote(directory,commentFeedback(input,file));
+        if (file.name !== 'read') edited.push(file);
+      }
+      const remaining = deadline - Date.now();
+      if (remaining > 0 && edited.length) {
+        const signal = AbortSignal.timeout(Math.min(6000, remaining));
+        const notes = await Promise.all(edited.map(file => diagnostics(event,file,data,signal)));
+        for (const note of notes) queueNote(directory,note);
+      }
       return {};
     }
     case 'PreInvocation':

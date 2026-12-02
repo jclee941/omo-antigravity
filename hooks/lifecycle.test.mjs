@@ -57,6 +57,11 @@ test('a successful edit delivers errors from the workspace language server by de
   invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
   const messages = invoke('PreInvocation').injectSteps.map(step => step.systemMessage.systemMessage);
   assert.ok(messages.some(message => /undeclared.*missing_receipt/i.test(message)), messages.join('\n'));
+
+  const rename = {toolCall:{name:'call_mcp_tool',args:{ServerName:'omo_lsp',ToolName:'rename',Arguments:{filePath:join(cwd,'other.c')}}},
+    result:'Applied 1 edit(s) to 1 file(s):\n  - '+join(cwd,'source.c')};
+  invoke('PostToolUse', rename, {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
+  assert.match(JSON.stringify(invoke('PreInvocation')), /missing_receipt/);
 });
 
 test('writing an unsupported file does not add a language-server warning', t => {
@@ -65,6 +70,43 @@ test('writing an unsupported file does not add a language-server warning', t => 
   invoke('PostToolUse', {toolCall:{name:'write_file',args:{Path:'fixture.omo-unsupported',Content:'fixture\n'}}},
     {OMO_AGY_EDIT_DIAGNOSTICS:undefined});
   assert.deepEqual(invoke('PreInvocation').injectSteps, []);
+});
+
+test('LSP format queues edit feedback only after a write, with support for hosts that omit results', t => {
+  const {cwd,invoke} = fixture(t);
+  const path = join(cwd,'sample data.ts');
+  writeFileSync(path,'let v=4;');
+  writeFileSync(join(cwd,'.omo/rules/types.md'),'---\nglobs: ["**/*.ts"]\n---\nCheck witness F31.');
+  const toolCall = {name:'call_mcp_tool',args:{ServerName:'omo_lsp',ToolName:'format',Arguments:{filePath:path}}};
+  const cases = [
+    [{result:'Already formatted: '+path}, false],
+    [{result:'Formatting unavailable for '+path+': the language server does not advertise documentFormattingProvider.'}, false],
+    [{result:'Formatted '+path+' (+1/-1 lines)'}, true],
+    [{}, true],
+  ];
+  for (const [index,[fields,changed]] of cases.entries()) {
+    const conversationId = 'case-'+index;
+    invoke('PostToolUse',{conversationId,toolCall,...fields},{OMO_AGY_EDIT_DIAGNOSTICS:'0'});
+    const messages = invoke('PreInvocation',{conversationId}).injectSteps;
+    assert.equal(messages.some(step => step.systemMessage.systemMessage.includes('F31')), changed);
+  }
+});
+
+test('a rename checks up to five distinct files in the server receipt', t => {
+  const {cwd,invoke} = fixture(t);
+  const paths = Array.from({length:6},(_,i) => join(cwd,'file'+i+'.ts'));
+  paths.forEach((path,i) => {
+    writeFileSync(path,'let v=4;');
+    writeFileSync(join(cwd,'.omo/rules/target'+i+'.md'),'---\nglobs: ["**/file'+i+'.ts"]\n---\nWitness RC'+i+'.');
+  });
+  const toolCall = {name:'call_mcp_tool',args:{ServerName:'omo_lsp',ToolName:'rename',Arguments:{filePath:paths[5]}}};
+  const env = {OMO_AGY_EDIT_DIAGNOSTICS:'0'};
+  invoke('PostToolUse',{toolCall,result:'Applied 0 edit(s) to 0 file(s):'},env);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+  const result = 'Applied 6 edit(s) to 6 file(s):\n' + paths.map(path => '  - '+path).join('\n');
+  invoke('PostToolUse',{toolCall,result},env);
+  const receipts = JSON.stringify(invoke('PreInvocation')).match(/RC\d/g) ?? [];
+  assert.deepEqual(receipts.sort(),['RC0','RC1','RC2','RC3','RC4']);
 });
 
 test('local metrics are opt-in and omit prompts and paths',t=>{

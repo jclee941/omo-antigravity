@@ -4,7 +4,7 @@ An independent community port of the official OmO/Senpi workflows to Antigravity
 
 ## Install
 
-From this checkout, with Bash, Node.js 22 or later and the Antigravity CLI (tested on 1.5.21):
+From this checkout, with Bash, Node.js 22 or later and the Antigravity CLI (tested on 1.5.21 and 1.5.22):
 
 ```sh
 bash scripts/install.sh

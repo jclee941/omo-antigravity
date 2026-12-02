@@ -668,9 +668,10 @@ async function handleRequest(message, config, log) {
   const id = isPlainRecord(parsed) ? jsonRpcId2(parsed["id"]) : null;
   const method = isPlainRecord(parsed) && typeof parsed["method"] === "string" ? parsed["method"] : null;
   log("request", { id: id === null ? null : String(id), method });
+  const respond = (reply) => writeResponse(reply, { output: config.output, responseMode: message.responseMode, log });
   let response;
   try {
-    response = await config.handler(parsed, config.handlerOptions);
+    response = await config.handler(parsed, config.handlerOptions, respond);
   } catch (error) {
     if (config.onHandlerError === undefined)
       throw error;
@@ -679,11 +680,7 @@ async function handleRequest(message, config, log) {
   }
   if (response === undefined)
     return true;
-  if (!await writeResponse(response, {
-    output: config.output,
-    responseMode: message.responseMode,
-    log
-  }))
+  if (!await respond(response))
     return false;
   log("response", { id: String(response.id), method, is_error: response.error !== undefined });
   return true;
@@ -7489,6 +7486,7 @@ async function runMcpStdioProxy(options = {}) {
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const lifecycleController = new AbortController;
   const abortFromInput = () => lifecycleController.abort();
+  let rootsTimer;
   let startupExpired = false;
   let startupTimer;
   const clearStartupWatchdog = () => {
@@ -7517,7 +7515,8 @@ async function runMcpStdioProxy(options = {}) {
   try {
     const paths = options.paths ?? daemonPaths();
     const env = options.env ?? process.env;
-    const cwd = options.cwd ?? inferOpenCodeProjectCwd(env["LSP_TOOLS_MCP_PROJECT_CONFIG"]);
+    const explicitCwd = options.cwd ?? env["LSP_TOOLS_MCP_CWD"];
+    const cwd = explicitCwd ?? inferOpenCodeProjectCwd(env["LSP_TOOLS_MCP_PROJECT_CONFIG"]);
     const contextEnv = cwd === undefined ? env : canonicalizeContextEnv(env);
     const contextInput = {
       env: contextEnv,
@@ -7525,6 +7524,32 @@ async function runMcpStdioProxy(options = {}) {
       ...options.homeDir === undefined ? {} : { homeDir: options.homeDir }
     };
     const context = options.context ?? createStandaloneMcpRequestContext(contextInput);
+    // Antigravity starts plugin MCP servers in the plugin directory, so the workspace comes from
+    // the client's MCP roots. An explicit context or working directory still takes precedence.
+    const followsClientRoots = options.context === undefined && explicitCwd === undefined && !(cwd && isAbsolute6(cwd));
+    const rootContexts = new Map;
+    let clientRoots = [];
+    let clientListsRoots = false;
+    let rootsRequestId;
+    let waitingForRoots = [];
+    let rootsTimedOut = false;
+    const contextForRequest = (request) => {
+      const filePath = asToolCall(request)?.args["filePath"];
+      let root = clientRoots[0];
+      if (typeof filePath === "string" && isAbsolute6(filePath)) {
+        const target = canonicalizeExistingOrNearestAncestor(filePath);
+        const enclosing = clientRoots.filter((candidate) => isPathInside(candidate, target));
+        root = enclosing.sort((left, right) => right.length - left.length)[0] ?? root;
+      }
+      if (root === undefined)
+        return context;
+      let rootContext = rootContexts.get(root);
+      if (rootContext === undefined) {
+        rootContext = createStandaloneMcpRequestContext({ ...contextInput, cwd: root });
+        rootContexts.set(root, rootContext);
+      }
+      return rootContext;
+    };
     const ensure = options.ensure ?? ensureLeasedDaemon;
     let warmup;
     const callOptions = {
@@ -7536,13 +7561,57 @@ async function runMcpStdioProxy(options = {}) {
       },
       signal: lifecycleController.signal
     };
+    const dispatch = (request) => {
+      if (clientListsRoots && clientRoots.length === 0 && asToolCall(request) && Object.hasOwn(request, "id"))
+        return errorResponse(request.id, -32000, "The client supplied no usable workspace roots");
+      const requestContext = contextForRequest(request);
+      return runWithRequestContext(requestContext, () => handleProxyRequest(request, { ...callOptions, context: requestContext }));
+    };
+    const rootsTimeoutResponse = (id) => errorResponse(id, -32000, "Timed out waiting for the client's workspace roots");
     await runJsonRpcStdioServer({
       input,
       output,
       idleTimeoutMs: 0,
       parentWatchdog: options.parentWatchdog ?? {},
-      handler: (request, requestOptions) => {
+      handler: async (request, _options, respond) => {
         clearStartupWatchdog();
+        if (followsClientRoots && isPlainRecord(request)) {
+          const method = request["method"];
+          if (method === undefined && ("result" in request || "error" in request)) {
+            if (rootsRequestId !== undefined && request.id === rootsRequestId) {
+              clearTimeout(rootsTimer);
+              rootsRequestId = undefined;
+              rootsTimedOut = false;
+              clientRoots = rootsFromReply(request.result);
+              rootContexts.clear();
+              const waiting = waitingForRoots;
+              waitingForRoots = [];
+              for (const call of waiting)
+                await call.respond(await dispatch(call.request));
+            }
+            return;
+          }
+          if (method === "initialize") {
+            const params = request["params"];
+            clientListsRoots = isPlainRecord(params) && isPlainRecord(params["capabilities"]) && isPlainRecord(params["capabilities"]["roots"]);
+          } else if (clientListsRoots && (method === "notifications/initialized" || method === "notifications/roots/list_changed")) {
+            rootsRequestId = `omo-roots-${allocateProxyRequestId()}`;
+            rootsTimedOut = false;
+            clearTimeout(rootsTimer);
+            rootsTimer = setTimeout(() => {
+              rootsTimedOut = true;
+              for (const call of waitingForRoots)
+                call.respond(rootsTimeoutResponse(call.request.id)).catch((error) => stderr.write(`[lsp-daemon] ${error.message}\n`));
+              waitingForRoots = [];
+            }, 5000).unref();
+            await respond({ jsonrpc: "2.0", id: rootsRequestId, method: "roots/list" });
+          } else if (rootsRequestId !== undefined && method === "tools/call" && Object.hasOwn(request, "id")) {
+            if (rootsTimedOut)
+              return rootsTimeoutResponse(request.id);
+            waitingForRoots.push({ request, respond });
+            return;
+          }
+        }
         if (!warmup && !lifecycleController.signal.aborted && isPlainRecord(request) &&
             typeof request["method"] === "string" && Object.hasOwn(request, "id")) {
           warmup = ensure(paths, lifecycleController.signal).catch(() => {
@@ -7550,7 +7619,7 @@ async function runMcpStdioProxy(options = {}) {
             failedSpawnUntil.delete(paths.socket);
           });
         }
-        return runWithRequestContext(context, () => handleProxyRequest(request, requestOptions));
+        return dispatch(request);
       },
       handlerOptions: callOptions,
       onHandlerError: (error) => {
@@ -7563,6 +7632,7 @@ async function runMcpStdioProxy(options = {}) {
       throw error;
   } finally {
     lifecycleController.abort();
+    clearTimeout(rootsTimer);
     if (startupTimer !== undefined)
       clearTimeout(startupTimer);
     input.removeListener("end", abortFromInput);
@@ -7593,6 +7663,22 @@ function asToolCall(parsed) {
     return null;
   const args = params["arguments"];
   return { id: jsonRpcId2(parsed["id"]), name: params["name"], args: isPlainRecord(args) ? args : {} };
+}
+function rootsFromReply(result) {
+  if (!isPlainRecord(result) || !Array.isArray(result["roots"]))
+    return [];
+  const roots = [];
+  for (const root of result["roots"]) {
+    if (!isPlainRecord(root) || typeof root["uri"] !== "string" || !root["uri"].startsWith("file:"))
+      continue;
+    try {
+      roots.push(canonicalCwd(fileURLToPath(root["uri"])));
+    } catch (error) {
+      if (!(error instanceof LspRequestContextParseError) && !(error instanceof TypeError))
+        throw error;
+    }
+  }
+  return roots;
 }
 function inferOpenCodeProjectCwd(projectConfigEnv) {
   if (!projectConfigEnv)
