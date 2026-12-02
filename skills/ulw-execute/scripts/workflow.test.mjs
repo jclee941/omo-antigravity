@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const script = name => fileURLToPath(new URL(name, import.meta.url))
+const workflow = script('./workflow.mjs')
+const scaffold = script('../../ulw-plan/scripts/scaffold-plan.mjs')
+const team = script('../../teammode/scripts/team.mjs')
+const report = script('../../ulw-research/scripts/report-tools.mjs')
+
+async function workspace(t) {
+  const cwd = await mkdtemp(join(tmpdir(), 'omo-agy-workflow-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  return {
+    cwd,
+    async cli(entry, ...args) { return (await run(process.execPath, [entry, ...args], { cwd })).stdout },
+    async json(entry, ...args) { return JSON.parse(await this.cli(entry, ...args)) },
+  }
+}
+
+test('an approved plan resumes concurrent tasks in fresh processes and refuses unfinished delivery', async t => {
+  const work = await workspace(t)
+  const planPath = join(work.cwd, '.omo/plans/cache.md')
+  assert.deepEqual(await work.json(workflow, 'resume'), { runs: [] })
+  await work.cli(scaffold, 'cache', '--clear', '--draft-only')
+  await assert.rejects(readFile(planPath), { code: 'ENOENT' })
+  await work.cli(scaffold, 'cache', '--clear')
+  await assert.rejects(work.cli(workflow, 'start', 'first', 'cache'), /Fill the scaffold task/)
+  const plan = '# Cache\n\n## Todos\n- [ ] 1. Load cache\n- [ ] 2. Save cache\n\n```\n- [ ] ignore sample\n```\n'
+  await writeFile(planPath, plan)
+  await work.cli(workflow, 'start', 'first', 'cache')
+  await Promise.all(['1', '2'].map(id => work.cli(workflow, 'begin', 'first', id)))
+  await Promise.all([
+    work.cli(workflow, 'done', 'first', '1', 'CLI read produced cached value'),
+    work.cli(workflow, 'block', 'first', '2', 'Disk is full'),
+  ])
+  const restored = (await work.json(workflow, 'resume')).runs[0]
+  assert.deepEqual(restored.tasks.map(row => [row.id, row.status, row.note]), [
+    ['1', 'done', 'CLI read produced cached value'], ['2', 'blocked', 'Disk is full'],
+  ])
+  await assert.rejects(work.cli(workflow, 'finish', 'first'), /blocked tasks/)
+  assert.match(await work.cli(workflow, 'plan', 'first'), /- \[~\] 2\. Save cache/)
+  await writeFile(planPath, plan + '- [ ] 3. Read both persisted values\n')
+  await assert.rejects(work.cli(workflow, 'retry', 'first', '2', 'Disk freed'), /source plan changed/)
+  await work.cli(workflow, 'sync', 'first')
+  await work.cli(workflow, 'retry', 'first', '2', 'Disk freed')
+  await Promise.all(['2', '3'].map(async id => {
+    await work.cli(workflow, 'begin', 'first', id)
+    await work.cli(workflow, 'done', 'first', id, 'Cache reopened with both expected values')
+  }))
+  const final = await work.json(workflow, 'finish', 'first')
+  assert.deepEqual(final.tasks.map(row => row.status), ['done', 'done', 'done'])
+  assert.deepEqual(await work.json(workflow, 'resume'), { runs: [] })
+  assert.equal((await work.json(workflow, 'status', 'first')).events.at(-1).type, 'finish')
+})
+
+test('roster preserves independent conversation evidence and refuses premature archival', async t => {
+  const work = await workspace(t)
+  await work.cli(team, 'init', 'cache', 'Inspect the cache change')
+  await Promise.all([
+    work.cli(team, 'add', 'cache', 'loader', 'loader.js', 'trace the loader'),
+    work.cli(team, 'add', 'cache', 'receipt', 'cache.log', 'verify the receipt'),
+  ])
+  assert.match(await work.cli(team, 'prompt', 'cache', 'loader'), /loader.js/)
+  await work.cli(team, 'bind', 'cache', 'loader', 'fixture-conversation-a')
+  await assert.rejects(work.cli(team, 'bind', 'cache', 'receipt', 'fixture-conversation-a'), /already bound/)
+  await assert.rejects(work.cli(team, 'archive', 'cache'), /outstanding/)
+  await work.cli(team, 'report', 'cache', 'loader', 'loader.js:23 reads ttl')
+  await work.cli(team, 'block', 'cache', 'receipt', 'Missing fixture')
+  const archived = await work.json(team, 'archive', 'cache')
+  assert.equal(archived.status, 'archived')
+  assert.equal(archived.members.find(row => row.id === 'loader').evidence, 'loader.js:23 reads ttl')
+  assert.equal((await work.json(team, 'status', 'cache')).members.find(row => row.id === 'receipt').reason, 'Missing fixture')
+  await work.cli(team, 'delete', 'cache')
+  assert.deepEqual(await work.json(team, 'list'), { teams: [] })
+})
+
+test('checkpoint writes refuse a symlinked state directory', async t => {
+  const work = await workspace(t)
+  const external = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/one.md'), '- [ ] 1. Check value\n')
+  await symlink(external.cwd, join(work.cwd, '.omo/runs'), 'dir')
+  await assert.rejects(work.cli(workflow, 'start', 'first', 'one'), /regular workspace directory/)
+  await assert.rejects(readFile(join(external.cwd, 'first.json')), { code: 'ENOENT' })
+})
+
+test('research captures a primary artifact, binds a quotation and rejects a missing quote', async t => {
+  const work = await workspace(t)
+  const input = join(work.cwd, 'publication.html')
+  await writeFile(input, '<article><p>The dose was stable throughout the trial.</p></article>')
+  const common = ['--session-dir', work.cwd]
+  await work.cli(report, 'source', 'snapshot', '--id', 'S1', '--html', input, '--provenance', 'primary', ...common)
+  await work.cli(report, 'fact', 'quote', '--source', 'S1', '--match', 'stable throughout the trial', '--label', 'result', ...common)
+  const ledger = JSON.parse(await readFile(join(work.cwd, 'fact-ledger.json'), 'utf8'))
+  assert.match(JSON.stringify(ledger), /stable throughout the trial/)
+  await assert.rejects(work.cli(report, 'fact', 'quote', '--source', 'S1', '--match', 'increased every day', '--label', 'wrong', ...common))
+})
+
+test('a missing checkpoint inside the history prevents a misleading resumed result', async t => {
+  const work = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/one.md'), '- [ ] 1. Check value\n')
+  await work.cli(workflow, 'start', 'first', 'one')
+  await work.cli(workflow, 'begin', 'first', '1')
+  await work.cli(workflow, 'done', 'first', '1', 'CLI printed the expected value')
+  await rm(join(work.cwd, '.omo/runs/first.events/0000000001.json'))
+  await work.cli(workflow, 'start', 'healthy', 'one')
+  const active = await work.json(workflow, 'active')
+  assert.deepEqual(active.runs, [{ runId: 'healthy', status: 'actionable' }])
+  assert.equal(active.errors[0].runId, 'first')
+  await work.cli(workflow, 'block', 'healthy', '1', 'Fixture is offline.')
+  await writeFile(join(work.cwd, '.omo/runs/future.json'), JSON.stringify({ schema: 10, id: 'future' }))
+  const indexed = await work.json(workflow, 'active')
+  assert.deepEqual(indexed.runs, [{ runId: 'healthy', status: 'blocked' }])
+  assert.deepEqual(indexed.errors.map(error => error.runId), ['first', 'future'])
+  assert.match(indexed.errors[1].message, /Unrecognized journal header/)
+  await writeFile(join(work.cwd, '.omo/runs/healthy.events/0000000001.json'), JSON.stringify({ type: 'finish' }))
+  await assert.rejects(work.cli(workflow, 'status', 'healthy'), /Premature completion/)
+  await assert.rejects(work.cli(workflow, 'resume', 'first'), /Incomplete journal/)
+  await assert.rejects(work.cli(workflow, 'finish', 'first'), /Incomplete journal/)
+})
+
+test('previous checkmarks and changed acceptance criteria cannot reuse a current-run receipt', async t => {
+  const work = await workspace(t)
+  const dir = join(work.cwd, '.omo/plans')
+  const path = join(dir, 'old.md')
+  await mkdir(dir, { recursive: true })
+  await writeFile(path, '- [x] 1. Inspect output\n  Expect two rows.\n')
+  await work.cli(workflow, 'start', 'rerun', 'old')
+  await assert.rejects(work.cli(workflow, 'finish', 'rerun'), /Unfinished/)
+  await work.cli(workflow, 'begin', 'rerun', '1')
+  await work.cli(workflow, 'done', 'rerun', '1', 'Observed exactly two output rows.')
+  await writeFile(path, '- [x] 1. Inspect output\n  Expect three rows.\n')
+  await assert.rejects(work.cli(workflow, 'sync', 'rerun'), /fresh evidence/)
+})
+
+const laneCli = script('./lane.mjs')
+
+async function gitFixture(t) {
+  const work = await workspace(t)
+  const git = async (...args) => (await run('git', ['-C', work.cwd, ...args], { env: {
+    ...process.env, GIT_AUTHOR_NAME: 'Local Test Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Local Test Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  } })).stdout.trim()
+  await git('init', '--initial-branch=main')
+  await git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Initialize disposable fixture')
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/check.md'), '## Todos\n- [ ] 1. Check a value\n## Final verification wave\n- [ ] F3. Real manual QA\n')
+  return { work, git }
+}
+
+test('light profile uses a single real Git checkout, a reusable final QA receipt and safe cleanup', async t => {
+  const { work, git } = await gitFixture(t)
+  await work.cli(workflow, 'start', 'one', 'check', '--light')
+  const restored = (await work.json(workflow, 'resume', 'one')).runs[0]
+  assert.equal(restored.policy.profile, 'light')
+  await assert.rejects(work.cli(workflow, 'begin', 'one', '1'), /Prepare the task-owned/)
+  await assert.rejects(work.cli(laneCli, 'one', 'prepare', 'other', 'HEAD'), /one lane named plan/)
+  const tree = await work.json(laneCli, 'one', 'prepare', 'plan', 'HEAD')
+  assert.equal(await git('-C', tree.path, 'branch', '--show-current'), tree.branch)
+  assert.equal((await work.json(laneCli, 'one', 'prepare', 'plan', 'HEAD')).path, tree.path)
+  await work.cli(workflow, 'begin', 'one', '1')
+  await work.cli(workflow, 'done', 'one', '1')
+  await assert.rejects(work.cli(workflow, 'finish', 'one'), /final-qa/)
+  await writeFile(join(work.cwd, 'qa.txt'), 'CLI read one fixture row; missing input returned exit 1.')
+  const external = await workspace(t)
+  await writeFile(join(external.cwd, 'borrowed.txt'), 'Evidence outside this project')
+  await symlink(external.cwd, join(work.cwd, 'shortcut'), 'dir')
+  await assert.rejects(work.cli(workflow, 'final-qa', 'one', 'shortcut/borrowed.txt'), /inside the coordinating project/)
+  await work.cli(workflow, 'final-qa', 'one', 'qa.txt')
+  await writeFile(join(tree.path, 'user-change'), 'preserve me')
+  await assert.rejects(work.cli(laneCli, 'one', 'close', 'plan'), /preserving it/)
+  assert.equal(await readFile(join(tree.path, 'user-change'), 'utf8'), 'preserve me')
+  await rm(join(tree.path, 'user-change'))
+  await work.cli(laneCli, 'one', 'close', 'plan')
+  assert.equal(await git('for-each-ref', '--format=%(refname)', 'refs/heads/' + tree.branch), '')
+  await writeFile(join(work.cwd, 'qa.txt'), 'Changed observation')
+  await assert.rejects(work.cli(workflow, 'finish', 'one'), /artifact changed/)
+  await work.cli(workflow, 'final-qa', 'one', 'qa.txt')
+  assert.equal((await work.json(workflow, 'finish', 'one')).status, 'completed')
+  assert.equal(await git('remote'), '')
+})
+
+test('external modes persist target and authorization, reject unsupported delivery and preserve borrowed branches', async t => {
+  const { work, git } = await gitFixture(t)
+  const supplied = join(work.cwd, 'borrowed')
+  await git('worktree', 'add', '-b', 'user-owned', supplied, 'main')
+  await assert.rejects(work.cli(workflow, 'start', 'release', 'check', '--ship'), /authorization/)
+  for (const mode of ['make-pr', 'ship']) {
+    const flags = ['--' + mode, '--repo', 'owner/example', '--base', 'main', '--authorization', 'User selected ' + mode + ' for owner/example']
+    if (mode === 'make-pr') flags.push('--worktree', supplied)
+    await work.cli(workflow, 'start', mode, 'check', ...flags)
+    const saved = (await work.json(workflow, 'status', mode)).policy
+    assert.equal(saved.delivery, mode)
+    assert.equal(saved.repo, 'owner/example')
+    assert.equal(saved.authorization, 'User selected ' + mode + ' for owner/example')
+    await assert.rejects(work.cli(workflow, 'start', mode, 'check', '--light'), /different profile/)
+    const lane = await work.json(laneCli, mode, 'prepare', 'wave-one', 'main')
+    assert.equal(lane.owned, mode === 'ship')
+    await assert.rejects(work.cli(laneCli, mode, 'close', 'wave-one'), /Observe the pull request/)
+    await assert.rejects(work.cli(workflow, 'finish', mode), /verified pull request/)
+    await work.cli(laneCli, mode, 'cancel', 'wave-one')
+    if (mode === 'ship') {
+      assert.equal(await git('for-each-ref', '--format=%(refname)', 'refs/heads/' + lane.branch), '')
+    } else {
+      assert.equal(await git('-C', supplied, 'branch', '--show-current'), 'user-owned')
+    }
+  }
+  assert.equal(await git('remote'), '')
+})
+
+test('observed delivery must match the lane and ship distinguishes an open PR from its actual merge', async () => {
+  const { verifyPull } = await import('./lane.mjs')
+  const policy = { repo: 'example/project', base: 'main', delivery: 'make-pr' }
+  const lane = { branch: 'omo/a/b' }
+  const pr = { repo: policy.repo, headRepo: policy.repo, base: policy.base, head: lane.branch, headSha: 'abc', url: 'https://github.com/example/project/pull/7', state: 'OPEN', merged: false }
+  assert.throws(() => verifyPull({ ...pr, checks: 'FAILURE' }, policy, lane, 'abc'), /checks/)
+  assert.throws(() => verifyPull({ ...pr, reviewDecision: 'CHANGES_REQUESTED' }, policy, lane, 'abc'), /review/)
+  assert.equal(verifyPull(pr, policy, lane, 'abc').url, pr.url)
+  assert.throws(() => verifyPull({ ...pr, headRepo: 'other/fork' }, policy, lane, 'abc'), /differs/)
+  assert.throws(() => verifyPull({ ...pr, base: 'other' }, policy, lane, 'abc'), /differs/)
+  assert.throws(() => verifyPull(pr, policy, lane, 'old'), /differs/)
+  const ship = { ...policy, delivery: 'ship' }
+  assert.throws(() => verifyPull(pr, ship, lane, 'abc'), /observed merge/)
+  assert.equal(verifyPull({ ...pr, merged: true, state: 'MERGED', mergeCommit: 'def' }, ship, lane, 'abc').mergeCommit, 'def')
+})
+
+test('closing a borrowed direct checkout requires clean changes integrated into the coordinating HEAD', async t => {
+  const { work, git } = await gitFixture(t)
+  const path = join(work.cwd, 'borrowed')
+  await git('worktree', 'add', '-b', 'owned-elsewhere', path, 'main')
+  await work.cli(workflow, 'start', 'direct', 'check', '--worktree', path)
+  await work.cli(laneCli, 'direct', 'prepare', 'wave', 'main')
+  await writeFile(join(path, 'changes.txt'), 'belongs to the borrower')
+  await assert.rejects(work.cli(laneCli, 'direct', 'close', 'wave'), /preserving/)
+  await git('-C', path, 'add', 'changes.txt')
+  await git('-C', path, '-c', 'commit.gpgsign=false', 'commit', '-m', 'Exercise independent borrowed checkout')
+  await assert.rejects(work.cli(laneCli, 'direct', 'close', 'wave'), /merge-base/)
+  await git('merge', '--ff-only', 'owned-elsewhere')
+  assert.equal((await work.json(laneCli, 'direct', 'close', 'wave')).status, 'closed')
+  assert.equal(await git('-C', path, 'branch', '--show-current'), 'owned-elsewhere')
+})

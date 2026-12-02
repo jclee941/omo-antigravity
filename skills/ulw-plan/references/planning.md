@@ -1,0 +1,9 @@
+# From brief to executable plan
+
+With clear intent, trace the current path from a user action through the affected code. Compare the intended result against present behavior. Name one ideal-state row (IS) per observable outcome and a gap row per difference, including why it matters. In a vague request, first list independently valuable components, establish which ones belong in scope, gather evidence for each and record reversible defaults. Ask the owner only where a choice changes the promised outcome or requires their authority.
+
+Before approval, the draft records evidence paths, decisions, open assumptions and current gate status. On a later turn, read it again. A user redirect updates the relevant rows; approval advances the same draft.
+
+Every numbered, column-zero checkbox in the plan names an owner scope, inputs, outputs, dependency edges, concrete change, acceptance command, and success and failure QA. If two tasks change the same file, schema or resource, assign one owner or serialize them. Label the reason for every dependency. Place genuinely independent tasks in the same wave. Keep each implementation and its verification in the same todo. Define how the final checks establish plan compliance, code quality, real QA and fidelity to the intended user outcome. Link every IS row to a delivering task and a proving scenario. Distinguish requested delivery steps from possible later publication.
+
+Once the saved plan and the recorded review requirement open the plan gate, request `plan-consultant` input on consequential ambiguity where needed. Send the actual revision to one `plan-reviewer` each round by default. Findings must identify the affected item, failure mode and executable correction. Re-read after revisions and stop at approval or a stalled unresolved blocker. When the user declines review, record the decision. The execution bootstrap runs without either gated role. Return the human-readable summary and plan path.

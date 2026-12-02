@@ -1,0 +1,16 @@
+---
+name: ulw-research
+description: Conduct evidence-led research with native Antigravity delegates, a source and claim ledger, independent checks and a verified report.
+---
+
+# Research and verify a claim
+
+For an explicit deep-research request use the Senpi team-first workflow. Scope the question, audience, formats and independent research axes, form a team with the installed teammode skill, expand leads and debate contested claims. Read [the Senpi research and synthesis reference](references/senpi-synthesis.md) and use its debate record. Use a dated project session under `.omo/ulw-research/` and record the brief. Read [collection](references/research-collection.md) and [delivery](references/research-delivery.md) for the journal formats, expansion rules, evidence gates and synthesis contract. Apply the native roles and tooling below to those references.
+
+The lead owns the journal and disposition of claims. Use `invoke_subagent` with `explore` for repository evidence, `librarian` for public sources, `omo-worker` for bounded reproducible experiments and `omo-native-code-reviewer` for counterevidence. Supply the exact question, limited scope, evidence required and any findings a fresh context needs. When a delegate lacks the required browser, network or command capability, use the lead's available tools or identify the affected claim as unresolved. Set concurrency to what this host can run and keep the investigation within the user's task and constraints.
+
+Record each primary source with URL or repository revision, retrieval time, observation and locator. Consolidate independent domains, seek counterevidence and time-bound dated claims. Use a verifiable public source or material supplied by the user when a source is inaccessible. Record open leads as worker responses arrive. Verify code behavior through a bounded experiment. Gate a high-risk non-code assertion on a primary source, two independent source domains and a recorded counter-search. Preserve unresolved or refuted claims in their own annex.
+
+The installed `scripts/report-tools.mjs` is the report CLI. From the target workspace, set `SKILL_DIR` to this skill's actual installed directory and `SESSION_DIR` to the research journal. Inspect `node "$SKILL_DIR/scripts/report-tools.mjs" --help --json` for available commands. Use `outcome init` for the promised formats, `source snapshot` for source material, and the [fact ledger](references/fact-ledger.md) for numbers, quotations and derived values. Index the claim graph, bind assertions in the synthesis to their observations, render the requested artifact and inspect it. Use the [deliverable phase](references/deliverable-phase.md) and [report gates](references/report-gates.md) for fidelity, layout, visual inspection and bounded repair. Record unavailable format or rendering capabilities explicitly.
+
+For a requested typeset report, follow [the Senpi LaTeX workflow](references/latex-report.md) and inspect the compiled output. Before reporting a delivered format, run `outcome verify`, `outcome finish` and `outcome briefing` against the session directory. Supply the actual answer, artifact paths, observed gates, number of primary and independent sources, unresolved claims and the printed briefing. On interruption, resume from the existing brief, journal and manifest.
