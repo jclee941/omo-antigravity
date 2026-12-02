@@ -22,6 +22,12 @@ The lead inherits your active model. To select **Orchestrator (Neon)** explicitl
 
 Type `/omo:` to find a skill in the host's slash-command picker. Select a candidate and press Tab to complete it. Use `/skills` for the installed catalog. This package uses the standard agy prompt UI.
 
+### T3 Code
+
+Select the **Antigravity** provider in the composer and choose the model there. T3 uses its own Antigravity instance profile. Its skill picker scans `config/plugins` in that profile, so the installed `omo` directory must also be visible there. On Linux, linking just that directory to the enabled local plugin keeps both installations in sync.
+
+In an Antigravity conversation, type `$` to open the skill picker, select `omo:eval-integrity` or `omo:ultrawork`, and enter the task. If an existing session predates installation, use **Restart agent session** in the command palette before the next message. The built-in T3 provider exposes the model and permission mode. To select the custom primary `omo-lead` explicitly, use the terminal launch command above. [T3 composer guide](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/docs/user/composer.md#commands-and-skills)
+
 ## Use it
 
 - **Coding.** Enter `ulw: fix the failing configuration test, trace the loader, run the test and review the diff`. The hook loads the ultrawork workflow. The lead can delegate discovery, implementation and review to different agents.
