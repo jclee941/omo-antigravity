@@ -12,7 +12,7 @@ The Senpi task registry builds seven named subagents from the four curated read-
 | `omo-native-qa-executor` | pro | Exercise the real surface and write the manual QA matrix and evidence references. |
 | `omo-native-gate-reviewer` | pro | Recheck artifacts from implementation, review and QA against the user outcome; write the final gate decision. |
 
-The four curated profiles permit file reads, search and listing. The librarian also has host web search. Senpi's curated shell and provider-specific search broker is unavailable in those profiles. The three verification profiles can run sandboxed commands and write their evidence. AgY enforces its tool and command permissions; report-only write scope is a role instruction. The lead supplies a workspace evidence directory. Host tools and capabilities available to the lead can supply further evidence to a delegate.
+The four curated profiles read files with read_file and search and list files through run_command (ls, find, rg or grep), because agy 1.5.21 retired grep_search and list_dir and has no native replacement. In a headless `-p` run a command needs an allow rule in settings.json, for example `"permissions": {"allow": ["command(*)"]}` or a narrower rule. Without one the command is denied automatically and the delegated lookup returns nothing. The librarian also has host web search. Senpi's curated shell and provider-specific search broker is unavailable in those profiles. The three verification profiles can run sandboxed commands and write their evidence. AgY enforces its tool and command permissions; report-only write scope is a role instruction. The lead supplies a workspace evidence directory. Host tools and capabilities available to the lead can supply further evidence to a delegate.
 
 The source resolver also recognizes the retired spellings `omo-senpi-code-reviewer`, `omo-senpi-qa-executor`, and `omo-senpi-gate-reviewer`. Antigravity callers use the corresponding `omo-native-*` names. [Upstream alias resolver](https://github.com/code-yeongyu/oh-my-openagent/blob/ffaca0ec04b8c18cd0f36cc1a32965250122a5df/packages/senpi-task/src/agents/builtin/legacy-agent-names.ts)
 
@@ -31,7 +31,7 @@ An explicit upstream category override changes the upstream resolver's behavior.
 
 ### AgY helpers
 
-The primary agent is `omo-lead`. The existing `omo-explorer`, `omo-librarian`, `omo-planner`, `omo-metis`, `omo-momus`, `omo-reviewer`, `omo-qa`, `omo-gate`, `omo-fidelity`, `omo-worker-low`, `omo-worker` and `omo-worker-high` remain available to existing workflows. Their narrower permissions and host-specific tiers remain as documented in the profiles. For example, the compatibility reviewer returns read-only findings while the native code reviewer also writes its report.
+The primary agent is `omo-lead`. The existing `omo-explorer`, `omo-librarian`, `omo-planner`, `omo-metis`, `omo-momus`, `omo-reviewer`, `omo-qa`, `omo-gate`, `omo-fidelity`, `omo-worker-low`, `omo-worker` and `omo-worker-high` remain available to existing workflows. Every subagent profile inherits customizations, so project rules reach the agent that reads a file, and comment-checker feedback and language-server diagnostics reach the agent that edits it. No subagent inherits user MCP servers. Their narrower permissions and host-specific tiers remain as documented in the profiles. For example, the compatibility reviewer returns read-only findings while the native code reviewer also writes its report.
 
 ### Reproduce the generated profiles
 
