@@ -54,7 +54,7 @@ function isUltraworkInput(text) {
 }
 function classifyUltraworkInput(input, snapshot) {
   const quotedText = stripQuotedSpans(input.text);
-  const visibleText = maskNegatedInvocations(quotedText);
+  const visibleText = maskNegatedInvocations(input.maskMentions ? input.maskMentions(quotedText) : quotedText);
   const matches = [...visibleText.matchAll(new RegExp(ULTRAWORK_CURRENT_PROMPT_PATTERN.source, "gi"))];
   let matchedUlw = false;
   let matchedUltrawork = false;

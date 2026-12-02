@@ -44,6 +44,7 @@ test("stays quiet when the keyword is the topic of the message or is declined", 
     "ulw 쓰면 뭐가 달라져?",
     "ulw 쓰지 말고 그냥 답해",
     "ulw 없이 간단히 고쳐",
+    'Explain ulw. The test says "use ulw to fix the parser".',
   ]) {
     assert.deepEqual(JSON.parse(runHook({ invocationNum: 0, lastUserInput }).stdout), {}, lastUserInput);
   }
@@ -61,6 +62,9 @@ test("starts when the keyword directs the work, with a distinct instruction for 
     "ulw: explain why the loader fails and fix it",
     "ulw 왜 빌드가 깨지는지 찾아서 고쳐줘",
     "use ulw-loop to finish the migration",
+    'Use ulw to fix the parser. The failing test contains "ulw is enabled".',
+    "Explain ulw, then use ulw to fix the parser.",
+    "What does ulw mean? Use ulw to fix the parser.",
   ]) {
     assert.equal(instruction(lastUserInput), plain, lastUserInput);
   }
