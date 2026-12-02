@@ -466,6 +466,8 @@ async function handleGitBashMcpRequest(input, options = {}) {
     return errorResponse(null, -32600, "Invalid Request");
   const id = jsonRpcId(input["id"]);
   const method = typeof input["method"] === "string" ? input["method"] : null;
+  if (method !== null && !Object.hasOwn(input, "id"))
+    return;
   if (method === "initialize") {
     const protocolVersion = protocolVersionFromInput(input) ?? "2024-11-05";
     return successResponse(id, {
@@ -482,8 +484,6 @@ async function handleGitBashMcpRequest(input, options = {}) {
     const args = isPlainRecord(params["arguments"]) ? params["arguments"] : {};
     return await callTool(id, name, args, options);
   }
-  if (method === "notifications/initialized")
-    return;
   return errorResponse(id, -32601, "Method not found");
 }
 async function runMcpStdioServer(input, output, options = {}) {

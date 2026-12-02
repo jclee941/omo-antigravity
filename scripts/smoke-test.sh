@@ -37,6 +37,20 @@ jq -e '
 ' "$scratch/validate.json" >/dev/null
 jq -e '."omo-ultrawork" | .enabled != false and any(.PreInvocation[]?; (.command | length) > 0)' \
   "$installed/hooks.json" >/dev/null
+
+# agy can notify a stdio server of workspace roots before initializing it.
+jq -nc '{jsonrpc:"2.0",method:"notifications/roots/list_changed"},
+  {jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-03-26",
+    capabilities:{},clientInfo:{name:"smoke-test",version:"1"}}},
+  {jsonrpc:"2.0",method:"notifications/initialized"},
+  {jsonrpc:"2.0",method:"tools/call",params:{name:"status",arguments:{}}},
+  {jsonrpc:"2.0",id:2,method:"tools/list"}' > "$scratch/mcp-input.jsonl"
+for server in "$installed/runtime/lsp/cli.js" "$installed/runtime/git-bash/cli.mjs"; do
+  env -i HOME="$scratch/home" PATH="$PATH" OMO_LSP_DAEMON_DIR="$scratch/lsp" \
+    node "$server" mcp < "$scratch/mcp-input.jsonl" | jq -es '
+    map(.id) == [1, 2] and (.[0].result.serverInfo.name | length > 0) and
+    (.[1].result.tools | length > 0)' >/dev/null
+done
 handler="$installed/hooks/ultrawork.mjs"
 node --check "$handler"
 transcript="$scratch/turn.jsonl"
@@ -50,4 +64,4 @@ node "$handler" <<< "$hook_input" | jq -e '.injectSteps | length == 1' >/dev/nul
 node "$handler" <<< '{"invocationNum":0,"lastUserInput":"What is ultrawork?"}' | jq -e '.injectSteps == null' >/dev/null
 agy_clean agent | tee "$scratch/agents.txt"
 grep -Fxq omo-lead "$scratch/agents.txt"
-echo "PASS: strict validation, isolated install, hook registration and agent discovery"
+echo "PASS: strict validation, isolated install, MCP handshakes, hook registration and agent discovery"

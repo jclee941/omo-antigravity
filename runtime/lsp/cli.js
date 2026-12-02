@@ -7559,6 +7559,8 @@ function isPrematureCloseError(error) {
   return error instanceof Error && Reflect.get(error, "code") === "ERR_STREAM_PREMATURE_CLOSE";
 }
 async function handleProxyRequest(parsed, callOptions) {
+  if (isPlainRecord(parsed) && typeof parsed["method"] === "string" && !Object.hasOwn(parsed, "id"))
+    return;
   const toolCall = asToolCall(parsed);
   if (!toolCall)
     return handleLspMcpRequest(parsed);
