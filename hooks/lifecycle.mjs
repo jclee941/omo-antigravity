@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join, isAbsolute, resolve } from 'node:path';
+import { dirname, join, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
@@ -115,6 +115,45 @@ async function diagnostics(event, file, data, signal) {
   return `LSP ${result.isError ? 'check failed' : 'diagnostics'} for ${filePath}:\n${messages}`;
 }
 
+const MAX_INSTRUCTION_CHARS = 12000;
+
+// Marks content as delivered to this conversation. A second claim for the same content fails.
+function claim(directory, key) {
+  mkdirSync(directory, {recursive:true, mode:0o700});
+  try {
+    writeFileSync(join(directory, 'seen-' + createHash('sha256').update(key).digest('hex')), '', {flag:'wx', mode:0o600});
+    return true;
+  } catch (error) {
+    if (error.code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+function instructions(directory, paths) {
+  return paths.flatMap(path => {
+    if (!statSync(path, {throwIfNoEntry:false})?.isFile()) return [];
+    const text = readFileSync(path, 'utf8').trim();
+    return text && claim(directory, path + '\0' + text) ? ['Instructions from: ' + path + '\n\n' + text.slice(0, MAX_INSTRUCTION_CHARS)] : [];
+  }).join('\n\n');
+}
+
+// agy loads only the root AGENTS.md and GEMINI.md, and the rules engine needs a condition in a rule file.
+function unloadedRootInstructions(cwd) {
+  const hostLoadsRootFile = ['AGENTS.md', 'GEMINI.md'].some(name => existsSync(join(cwd, name)));
+  const unconditionalRules = ['.omo/rules', '.claude/rules'].map(folder => join(cwd, folder)).filter(existsSync)
+    .flatMap(folder => readdirSync(folder, {recursive:true}).filter(name => name.endsWith('.md')).sort().map(name => join(folder, name)))
+    .filter(path => statSync(path, {throwIfNoEntry:false})?.isFile() && !readFileSync(path, 'utf8').startsWith('---'));
+  return [...(hostLoadsRootFile ? [] : [join(cwd, 'CLAUDE.md')]), join(cwd, '.cursorrules'), ...unconditionalRules];
+}
+
+function nestedGuides(cwd, file) {
+  const guides = [];
+  for (let folder = dirname(resolve(cwd, file)); folder.startsWith(cwd + sep); folder = dirname(folder)) {
+    guides.unshift(join(folder, 'AGENTS.md'));
+  }
+  return guides;
+}
+
 function activeRuns(cwd) {
   if (!existsSync(join(cwd,'.omo','runs'))) return [];
   const helper = installed('skills/ulw-execute/scripts/workflow.mjs');
@@ -130,22 +169,25 @@ async function handle(event, data) {
   const id = createHash('sha256').update(event.conversationId).digest('hex');
   const directory = join(data,'feedback',id);
   const input = asInput(event);
+  const cwd = resolve(event.cwd);
   switch (event.hookEventName) {
     case 'SessionStart': {
-      removeIdleState(data);
-      if (process.env.OMO_AGY_LOCAL_METRICS === '1') {
+      // agy 1.5.22 and later name the lead conversation. What belongs to the session skips a subagent.
+      const lead = !event.rootConversationId || event.rootConversationId === event.conversationId;
+      if (lead) removeIdleState(data);
+      if (lead && process.env.OMO_AGY_LOCAL_METRICS === '1') {
         mkdirSync(data,{recursive:true,mode:0o700});
         appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
       }
-      const rules = runRules('SessionStart', input);
-      const runs = activeRuns(event.cwd);
-      let notice = '';
-      if (process.env.OMO_AGY_UPDATE_CHECKOUT) {
+      const unloaded = instructions(directory, unloadedRootInstructions(cwd));
+      const messages = [runRules('SessionStart', input), unloaded && '## Project Instructions\n\n' + unloaded];
+      if (lead && process.env.OMO_AGY_UPDATE_CHECKOUT) {
         const {checkForUpdate} = await import('../skills/doctor/scripts/update-notice.mjs');
-        notice = await checkForUpdate({checkout:process.env.OMO_AGY_UPDATE_CHECKOUT,dataDir:data});
+        messages.push(await checkForUpdate({checkout:process.env.OMO_AGY_UPDATE_CHECKOUT,dataDir:data}));
       }
-      const messages = [rules, notice, runs.length ? 'Unfinished OmO runs in this workspace: '+runs.map(r => r.runId).join(', ')+'. Use the execution skill to inspect or resume one when requested.' : ''].filter(Boolean);
-      return {injectSteps: messages.map(text => ({systemMessage: {systemMessage: text}}))};
+      const runs = lead ? activeRuns(event.cwd) : [];
+      if (runs.length) messages.push('Unfinished OmO runs in this workspace: '+runs.map(r => r.runId).join(', ')+'. Use the execution skill to inspect or resume one when requested.');
+      return {injectSteps: messages.filter(Boolean).map(text => ({systemMessage: {systemMessage: text}}))};
     }
     case 'PostToolUse': {
       if (event.error) return {};
@@ -157,6 +199,8 @@ async function handle(event, data) {
         if (remaining <= 0) break;
         const toolUse = (event.toolCall.id ?? String(event.stepIdx)) + (index ? ':' + index : '');
         queueNote(directory,runRules('PostToolUse',{...input, tool_name:file.name, tool_use_id:toolUse, tool_input:{path:file.path}}, Math.min(3000, remaining)));
+        const guides = instructions(directory, nestedGuides(cwd, file.path));
+        queueNote(directory, guides && 'Additional project instructions matched for ' + relative(cwd, resolve(cwd, file.path)) + ':\n\n' + guides);
         queueNote(directory,commentFeedback(input,file));
         if (file.name !== 'read') edited.push(file);
       }
