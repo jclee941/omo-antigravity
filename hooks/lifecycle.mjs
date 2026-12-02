@@ -181,6 +181,7 @@ async function handle(event, data) {
       }
       const unloaded = instructions(directory, unloadedRootInstructions(cwd));
       const messages = [runRules('SessionStart', input), unloaded && '## Project Instructions\n\n' + unloaded];
+      if (!lead) messages.push('Return your completed findings and artifact paths in your final response. Antigravity delivers that response to the calling agent when you go idle. For an intermediate update with send_message, copy the full sender ID from the host message that assigned your task.');
       if (lead && process.env.OMO_AGY_UPDATE_CHECKOUT) {
         const {checkForUpdate} = await import('../skills/doctor/scripts/update-notice.mjs');
         messages.push(await checkForUpdate({checkout:process.env.OMO_AGY_UPDATE_CHECKOUT,dataDir:data}));

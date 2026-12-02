@@ -151,7 +151,8 @@ test('a subagent session is not counted and gets no reminder of unfinished runs'
   assert.equal(spawnSync(process.execPath,[cli,'start','r1','example'],{cwd,encoding:'utf8'}).status,0);
   const env={OMO_AGY_LOCAL_METRICS:'1'};
   assert.match(JSON.stringify(invoke('SessionStart',{rootConversationId:'one'},env)),/\br1\b/);
-  assert.deepEqual(invoke('SessionStart',{conversationId:'child',rootConversationId:'one'},env).injectSteps,[]);
+  const child=invoke('SessionStart',{conversationId:'child',rootConversationId:'one'},env);
+  assert.doesNotMatch(JSON.stringify(child),/\br1\b/);
   assert.equal(readFileSync(join(data,'session-counts.jsonl'),'utf8').trim().split('\n').length,1);
 });
 
