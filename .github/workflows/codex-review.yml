@@ -1,0 +1,42 @@
+name: Codex review
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: codex-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Codex review completed
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait for the connector's review of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100"
+          while (( SECONDS < 1080 )); do
+            if gh api --paginate --slurp "$endpoint" | jq -e --arg sha "$HEAD_SHA" '
+              any(.[][] | select(.user.id == 199175422 and .user.type == "Bot")
+                | .body | split("\n")[]
+                | select(startswith("<!-- codex-review-state:v1 ") and endswith(" -->"))
+                | ltrimstr("<!-- codex-review-state:v1 ") | rtrimstr(" -->")
+                | fromjson? | .code_review;
+                .commit_sha == $sha and .status == "completed")
+            ' >/dev/null; then
+              echo "Codex completed its review of $HEAD_SHA."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::No completed Codex review for $HEAD_SHA. Request @codex review on the PR and rerun this check."
+          exit 1
