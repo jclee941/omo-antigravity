@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Document review</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 1.5rem auto; max-width: 40rem; padding: 1rem; }
+    label { display: inline-flex; align-items: center; gap: 0.8rem; min-height: 44px; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #181818; color: #f8f8f8; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Document review</h1>
+    <label><input id="review" type="checkbox">Reviewed</label>
+    <p role="status">Awaiting review</p>
+  </main>
+  <script>
+    const checkbox = document.querySelector('#review');
+    checkbox.addEventListener('change', () => {
+      document.querySelector('[role="status"]').textContent =
+        checkbox.checked ? 'Review complete' : 'Awaiting review';
+    });
+  </script>
+</body>
+</html>

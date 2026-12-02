@@ -1,0 +1,2 @@
+# Keep upstream catalog data byte-for-byte when Git normalizes the rest of a checkout.
+skills/frontend/references/ui-ux-db/** -text
