@@ -21,4 +21,4 @@ Adapted from the pinned OmO Senpi `omo-relay` skill. Its SDK and native referenc
 
 [Canonical Senpi sources](https://github.com/code-yeongyu/oh-my-openagent/tree/ffaca0ec04b8c18cd0f36cc1a32965250122a5df/packages/omo-senpi/skills/omo-relay) · [Upstream license](../../licenses/oh-my-openagent.md)
 
-[Original Senpi entry point](references/senpi-workflow.md)
+[Original Senpi entry point](senpi-workflow.md)
