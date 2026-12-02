@@ -17,7 +17,7 @@ model_args=()
 if [[ -n ${OMO_AGY_TEST_MODEL:-} ]]; then
   model_args=(--model "$OMO_AGY_TEST_MODEL")
 fi
-agy --agent omo-lead "${model_args[@]}" --mode accept-edits --print-timeout 180s --output-format stream-json \
+agy --agent omo-lead "${model_args[@]}" --mode accept-edits --print-timeout 300s --output-format stream-json \
   -p "$prompt" > "$scratch/trace.jsonl"
 
 jq -es 'last | .event == "result" and .result.status == "SUCCESS" and
