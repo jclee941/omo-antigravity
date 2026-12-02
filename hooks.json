@@ -1,0 +1,46 @@
+{
+  "omo-ultrawork": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/ultrawork.mjs",
+        "timeout": 2
+      }
+    ]
+  },
+  "omo-workspace": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/lifecycle.mjs",
+        "timeout": 12
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/lifecycle.mjs",
+            "timeout": 12
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/lifecycle.mjs",
+        "timeout": 12
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/lifecycle.mjs",
+        "timeout": 12
+      }
+    ]
+  }
+}

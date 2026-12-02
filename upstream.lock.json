@@ -1,0 +1,137 @@
+{
+  "repository": "https://github.com/code-yeongyu/oh-my-openagent",
+  "revision": "ffaca0ec04b8c18cd0f36cc1a32965250122a5df",
+  "edition": "omo-senpi",
+  "skills": {
+    "ast-grep": {
+      "source": "packages/shared-skills/skills/ast-grep",
+      "tree": "b17cf524ae549312a84358ea4f6fc5874bc716fb"
+    },
+    "browser": {
+      "source": "packages/shared-skills/skills/browser",
+      "tree": "75df2fc11b93145b8dda71e2f256122923fa6486"
+    },
+    "coding-agent-sessions": {
+      "source": "packages/shared-skills/skills/coding-agent-sessions",
+      "tree": "fc696f10bed95b1daf31800205966d93c238b77e"
+    },
+    "data-scientist": {
+      "source": "packages/shared-skills/skills/data-scientist",
+      "tree": "24273336c37ed6d2c9dec4a10f97bf7a4aa9a429"
+    },
+    "debugging": {
+      "source": "packages/shared-skills/skills/debugging",
+      "tree": "7661b826a920048fbaca40c02d368cedbb110256"
+    },
+    "eval-integrity": {
+      "source": "packages/shared-skills/skills/eval-integrity",
+      "tree": "1a65dc5c29505192865d28e8a90488af141dbb3c"
+    },
+    "frontend": {
+      "source": "packages/shared-skills/skills/frontend",
+      "tree": "8be201698808b536f16b8fcf10c5ac1fa9624816"
+    },
+    "git": {
+      "source": "packages/shared-skills/skills/git",
+      "tree": "450fc9a44caec2c60fcdcd9bfeacb321236a6bfa"
+    },
+    "github": {
+      "source": "packages/shared-skills/skills/github",
+      "tree": "4d31a027707a1677dc6ed6ee18e4c6261056f94e"
+    },
+    "give-me-tips": {
+      "source": "packages/omo-senpi/skills/give-me-tips",
+      "tree": "da5ad43ad1b91cd57a0674681d873ecdb7f16768"
+    },
+    "hyperplan": {
+      "source": "packages/omo-senpi/skills/hyperplan",
+      "tree": "fa730b44750a52ed5bd233a98dd3c66f97444229"
+    },
+    "init-deep": {
+      "source": "packages/omo-senpi/skills/init-deep",
+      "tree": "0323fce77fc961ed8a9b756983371dafce3cec41"
+    },
+    "lsp-setup": {
+      "source": "packages/shared-skills/skills/lsp-setup",
+      "tree": "c2613378afe61a6908d0f853435898787edf0043"
+    },
+    "mass-ulw": {
+      "source": "packages/omo-senpi/skills/mass-ulw",
+      "tree": "ed20d7dde63af2b2972008093d428ad872f9710c"
+    },
+    "omo-relay": {
+      "source": "packages/omo-senpi/skills/omo-relay",
+      "tree": "2a19424d7edac96ea90afd05a2c00690c9baf569"
+    },
+    "onboarding": {
+      "source": "packages/omo-senpi/skills/onboarding",
+      "tree": "757e417f095c29c79ff292e93530816e75f15434"
+    },
+    "programming": {
+      "source": "packages/shared-skills/skills/programming",
+      "tree": "736d780153864e0d04eada83d6a104586d5a8ffc"
+    },
+    "refactor": {
+      "source": "packages/shared-skills/skills/refactor",
+      "tree": "8f3c031735978deb35d624ba184c4bde94822ec3"
+    },
+    "remove-ai-slops": {
+      "source": "packages/shared-skills/skills/remove-ai-slops",
+      "tree": "a9634bc8434cf5b015ed477f22c1bd826cae37ef"
+    },
+    "review-work": {
+      "source": "packages/shared-skills/skills/review-work",
+      "tree": "f0f21927c5fbbd09c4f982d8d9246423b2ed6e17"
+    },
+    "ultimate-browsing": {
+      "source": "packages/shared-skills/skills/ultimate-browsing",
+      "tree": "8baeda4de17dec973bedd1777ff7086c82fe3f15"
+    },
+    "ultrawork": {
+      "source": "packages/omo-senpi/skills/ultrawork",
+      "tree": "3d995a91506c1a889bb33c600cf3aa326fc4f45e"
+    },
+    "ulw-execute": {
+      "source": "packages/shared-skills/skills/ulw-execute",
+      "tree": "4b6590923810eca74261efd7b8465dc939119671"
+    },
+    "ulw-loop": {
+      "source": "packages/omo-senpi/skills/ulw-loop",
+      "tree": "296083131ce7fb6134d5ddad08060fa0fb49f3d6"
+    },
+    "ulw-plan": {
+      "source": "packages/omo-senpi/skills/ulw-plan",
+      "tree": "932b3fffa5aba0b3fa679ae7d089521654ae9266"
+    },
+    "ulw-research": {
+      "source": "packages/omo-senpi/skills/ulw-research",
+      "tree": "8190fad0fb6c91e6c6370683ab074720224aa65e"
+    },
+    "visual-qa": {
+      "source": "packages/shared-skills/skills/visual-qa",
+      "tree": "54f8b3f8e80b7096a1952f2fca34ba68cb8e26b2"
+    },
+    "visualize": {
+      "source": "packages/omo-senpi/skills/visualize",
+      "tree": "cebcc28a28c76c1ad7e115e9775c1347cc6dc911"
+    }
+  },
+  "agents": [
+    "explore",
+    "librarian",
+    "plan-consultant",
+    "plan-reviewer",
+    "omo-native-code-reviewer",
+    "omo-native-qa-executor",
+    "omo-native-gate-reviewer"
+  ],
+  "hostSkills": [
+    "comment-checker",
+    "contribute-bug-fix",
+    "doctor",
+    "lsp",
+    "report-bug",
+    "rules",
+    "teammode"
+  ]
+}

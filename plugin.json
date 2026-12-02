@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "omo",
   "displayName": "OmO",
-  "version": "0.0.1",
-  "description": "Unofficial OmO (oh-my-openagent) port for Antigravity.",
+  "version": "0.2.0",
+  "description": "OmO coding workflows, specialized agents, lifecycle hooks, project rules and MCP tools for Antigravity CLI.",
   "author": {
     "name": "jclee941",
     "url": "https://github.com/jclee941"

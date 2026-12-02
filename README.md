@@ -1,36 +1,57 @@
-# omo-antigravity
+# OmO for Antigravity CLI
 
-An unofficial Antigravity CLI plugin that bundles one OmO skill, `eval-integrity`. Use it to audit whether an evaluation supports its claim.
+An independent community port of the official OmO/Senpi workflows to Antigravity CLI. The pinned upstream catalog defines 28 skills and seven named subagents. This package installs all those names plus seven host-integration skills and thirteen Antigravity helper profiles, for 35 skills and 20 agents total. It also registers project rules, lifecycle hooks and four MCP servers. Antigravity manages sign-in, models, subagents and permissions.
 
-This project is not affiliated with or endorsed by the oh-my-openagent maintainers or Google.
+## Install
+
+From this checkout, with Bash, Node.js 22 or later and the Antigravity CLI (tested on 1.5.21):
+
+```sh
+bash scripts/install.sh
+agy plugin list --json
+agy agents
+```
+
+The installer stages the distributable files, validates them, and installs them with the normal agy command. This works from a checkout that contains Git sockets or worktree metadata. Start a session in your project:
+
+```sh
+agy --agent omo-lead
+```
+
+The lead inherits your active model. To select **Orchestrator (Neon)** explicitly for this session, run `agy --agent omo-lead --model gemini-pro-orchestrator-neon`. On the tested account this completed a turn with that exact backend ID. The separate `gemini-4-neon-high` entry is labeled **Gemini 4 Neon (High)**. Run `agy models` to see which entries your account can use.
+
+Type `/omo:` to find a skill in the host's slash-command picker. Select a candidate and press Tab to complete it. Use `/skills` for the installed catalog. This package uses the standard agy prompt UI.
+
+## Use it
+
+- **Coding.** Enter `ulw: fix the failing configuration test, trace the loader, run the test and review the diff`. The hook loads the ultrawork workflow. The lead can delegate discovery, implementation and review to different agents.
+- **Navigation.** Enter `/omo:lsp Find the definition of the symbol used at this file and position`. The plugin's language-server MCP exposes diagnostics, symbols, definition, references, rename and format operations. Install a language server for the project's language if needed.
+- **Persistent work.** Use `/omo:ulw-plan` to draft a plan, then `/omo:ulw-execute` or `/omo:ulw-loop` to run it. The workspace ledger records task ownership, transitions, blockers and verification receipts. A later session can inspect and resume the run.
+- **Teams.** Use `/omo:teammode` for a team with named owners. Antigravity runs the subagents. The local team roster and messages help the lead resume coordination.
+- **Git, GitHub, browser and data.** Use `/omo:git`, `/omo:github`, `/omo:browser` and `/omo:data-scientist`. The skills identify their own tool and authentication requirements. GitHub writes require user authorization; attaching to personal Chrome may require approval.
+- **Installation health.** Run `/omo:doctor`. The diagnostic script checks the installed plugin, strict validation, and tools needed for optional workflows. To update a clean tracking checkout, run `bash scripts/update.sh`.
+
+For the canonical role names and category requirements, see [upstream agents](docs/upstream-agents.md). The full [compatibility and verification matrix](docs/compatibility.md) lists every shared skill and each LazyCodex component group.
 
 ## Try the demo
 
-From the root of this checkout, validate and install the plugin with `agy` 1.5.20.
-
-```bash
-agy plugin validate --strict .
-agy plugin install .
-agy plugin list --json
-```
-
-The list should show `omo` enabled with `eval-integrity` under `skills`. In a signed-in CLI, run the following from an empty working directory.
-
-```bash
-agy -p '/skills' --output-format json
+```sh
 agy -p '/omo:eval-integrity We claim 94% accuracy on unseen support tickets. We tested 20 prompt variants on the same 100 labeled tickets, chose the highest-scoring variant, and reported its score on those same tickets. Audit the claim briefly.'
 ```
 
-The first command should list `omo:eval-integrity`. The audit wording can vary. You can also enter the same slash command in an interactive `agy` session.
+The recorded audit opened with **Verdict: FAIL** and recommended evaluating the frozen prompt on fresh tickets. [Original one-skill demo](https://github.com/jclee941/omo-antigravity/tree/ce373585f5dbc2ce7739a9351dd3ca9ab9d41845#try-the-demo)
 
-### Recorded result
+## Verify a checkout
 
-With `agy` 1.5.20, strict validation found one skill. Installation in an empty profile enabled `omo`. For the model turn, the CLI used that plugin configuration and an existing Antigravity sign-in. In an empty working directory, `/skills` listed `omo:eval-integrity` and the audit finished with `status=SUCCESS` in one turn. Two excerpts from its response follow.
+```sh
+bash scripts/smoke-test.sh
+node --test hooks/*.test.mjs skills/ulw-execute/scripts/workflow.test.mjs
+```
 
-> **Verdict: FAIL**
+The smoke test uses Bash, jq, Node and agy in a temporary profile without a model login. After installing in a signed-in profile, `bash scripts/test-live.sh` exercises an actual file edit and two named subagents using a disposable workspace and your configured account. Model-backed behavior also depends on host tool permissions.
 
-> Freeze the single chosen prompt (and model/config), then evaluate it once on a separate, untouched held-out set of labeled tickets that had zero role in prompt drafting or variant selection.
+## Source and licenses
 
-## Skill source
+The [source lock](upstream.lock.json) pins each official skill source tree in oh-my-openagent. Run `node scripts/check-upstream.mjs --checkout /path/to/oh-my-openagent` to compare the port with the original Senpi skill registry, and `node scripts/sync-agents.mjs /path/to/oh-my-openagent --check` to verify the generated profiles. LazyCodex provides reusable runtime components and an example of adapting OmO to another host. Upstream licenses and notices are retained under `licenses/` and inside individual skill directories. The [runtime provenance](runtime/SOURCE.md) identifies the npm distribution and integrity of the bundled executables.
 
-The bundled Markdown is an unmodified copy of [OmO's eval-integrity skill at `8c9e1a9`](https://github.com/code-yeongyu/oh-my-openagent/blob/8c9e1a991b3603dca14dd1a8dd6ebcaeff2cd26f/packages/shared-skills/skills/eval-integrity/SKILL.md). The [upstream license](licenses/oh-my-openagent.md) accompanies the skill.
+This community project is independent of the OmO maintainers and Google.

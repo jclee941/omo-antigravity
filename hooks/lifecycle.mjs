@@ -1,0 +1,142 @@
+import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
+
+function runRules(event, input) {
+  const action = event === 'SessionStart' ? 'session-start' : 'post-tool-use';
+  const child = spawnSync(process.execPath, [installed('runtime/rules/cli.mjs'), 'hook', action], {
+    input: JSON.stringify(input), encoding: 'utf8', timeout: 3000, maxBuffer: 128 * 1024,
+    env: { ...process.env, CODEX_RULES_DISABLE_BUNDLED: '1' }
+  });
+  if (child.status !== 0) throw new Error('Project rules engine failed: ' + (child.error?.message ?? child.stderr?.slice(0, 300)));
+  return child.stdout.trim() ? JSON.parse(child.stdout).hookSpecificOutput?.additionalContext : '';
+}
+
+function asInput(event) {
+  return {
+    session_id: event.conversationId, turn_id: String(event.stepIdx ?? 0),
+    hook_event_name: event.hookEventName, model: event.modelName ?? '', cwd: event.cwd,
+    permission_mode: 'host', transcript_path: null, source: 'resume'
+  };
+}
+
+// agy accepts context at PreInvocation. Each edit publishes its feedback atomically.
+function queueNote(directory, text) {
+  if (!text) return;
+  mkdirSync(directory, {recursive:true, mode:0o700});
+  const entry = join(directory, Date.now() + '-' + randomUUID());
+  writeFileSync(entry + '.tmp', text.slice(0, 16000), {mode:0o600});
+  renameSync(entry + '.tmp', entry + '.txt');
+}
+
+function drainNotes(directory) {
+  if (!existsSync(directory)) return [];
+  const notes = [];
+  for (const name of readdirSync(directory).filter(n => n.endsWith('.txt')).sort().slice(0, 6)) {
+    const source = join(directory, name);
+    const claim = source + '.' + process.pid;
+    try { renameSync(source, claim); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    try { notes.push(readFileSync(claim, 'utf8')); }
+    finally { unlinkSync(claim); }
+  }
+  return notes;
+}
+
+function editedFile(event) {
+  const {name, args} = event.toolCall ?? {};
+  if (!args || !['read_file', 'edit_file', 'write_file'].includes(name) || typeof args.Path !== 'string') return;
+  return {name: {read_file:'read', edit_file:'edit', write_file:'write'}[name], path: args.Path, args};
+}
+
+function commentFeedback(input, file) {
+  if (file.name === 'read') return '';
+  const tool = file.name === 'write' ? 'Write' : 'Edit';
+  const payload = { ...input, tool_name: tool, tool_input: file.name === 'write'
+    ? {file_path:file.path, content:file.args.Content}
+    : {file_path:file.path, old_string:file.args.Target, new_string:file.args.Replacement} };
+  const result = spawnSync('comment-checker', ['check'], {
+    input:JSON.stringify(payload), encoding:'utf8', timeout:2500, maxBuffer:64000
+  });
+  return result.status === 2 ? 'Comment checker feedback:\n' + (result.stderr || result.stdout).slice(0, 4000) : '';
+}
+
+async function diagnostics(event, file, data) {
+  if (file.name === 'read' || process.env.OMO_AGY_EDIT_DIAGNOSTICS !== '1') return '';
+  const { callDiagnosticsViaDaemon } = await import('../runtime/lsp/client.js');
+  const { contextFor } = await import('../runtime/lsp-context.mjs');
+  const {resolve} = await import('node:path');
+  process.env.OMO_LSP_DAEMON_DIR = join(data, 'lsp');
+  const result = await callDiagnosticsViaDaemon(resolve(event.cwd,file.path), { context:contextFor(event.cwd), requestTimeoutMs:4000 });
+  if (result.isError || result.details?.totalDiagnostics > 0) {
+    return 'LSP diagnostics for the edited file:\n' + result.content.map(i => i.text ?? '').join('\n').slice(0, 4000);
+  }
+  return '';
+}
+
+function activeRuns(cwd) {
+  if (!existsSync(join(cwd,'.omo','runs'))) return [];
+  const helper = installed('skills/ulw-execute/scripts/workflow.mjs');
+  const result = spawnSync(process.execPath, [helper,'active'], {cwd,encoding:'utf8',timeout:2500,maxBuffer:1024*1024});
+  if (result.status !== 0) return [];
+  const {runs, errors} = JSON.parse(result.stdout);
+  for (const error of errors) console.error('OmO journal:', error.runId, error.message);
+  return runs;
+}
+
+async function handle(event, data) {
+  if (!data || typeof event.cwd !== 'string' || !isAbsolute(event.cwd) || typeof event.conversationId !== 'string') return {};
+  const id = createHash('sha256').update(event.conversationId).digest('hex');
+  const directory = join(data,'feedback',id);
+  const input = asInput(event);
+  switch (event.hookEventName) {
+    case 'SessionStart': {
+      if (process.env.OMO_AGY_LOCAL_METRICS === '1') {
+        mkdirSync(data,{recursive:true,mode:0o700});
+        appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
+      }
+      const rules = runRules('SessionStart', input);
+      const runs = activeRuns(event.cwd);
+      let notice = '';
+      if (process.env.OMO_AGY_UPDATE_CHECKOUT) {
+        const {checkForUpdate} = await import('../skills/doctor/scripts/update-notice.mjs');
+        notice = await checkForUpdate({checkout:process.env.OMO_AGY_UPDATE_CHECKOUT,dataDir:data});
+      }
+      const messages = [rules, notice, runs.length ? 'Unfinished OmO runs in this workspace: '+runs.map(r => r.runId).join(', ')+'. Use the execution skill to inspect or resume one when requested.' : ''].filter(Boolean);
+      return {injectSteps: messages.map(userMessage => ({userMessage}))};
+    }
+    case 'PostToolUse': {
+      if (event.error) return {};
+      const file = editedFile(event);
+      if (!file) return {};
+      const normalized = {...input, tool_name:file.name, tool_use_id:event.toolCall.id ?? String(event.stepIdx), tool_input:{path:file.path}};
+      queueNote(directory,runRules('PostToolUse',normalized));
+      queueNote(directory,commentFeedback(input,file));
+      queueNote(directory,await diagnostics(event,file,data));
+      return {};
+    }
+    case 'PreInvocation':
+      return {injectSteps:drainNotes(directory).map(userMessage => ({userMessage}))};
+    case 'Stop': {
+      if (!event.fullyIdle || event.continuationActive || event.executionNum > 0 || event.terminationReason !== 'NO_TOOL_CALL') return {};
+      const requested = /^\s*(?:\/omo:|\/)?(?:ulw-loop|ulw-execute)\s+(?:resume\s+)?([a-z0-9][a-z0-9_-]*)(?=\s|$)/i.exec(event.lastUserInput ?? '');
+      if (!requested) return {};
+      const target = activeRuns(event.cwd).find(run => run.runId === requested[1]);
+      return target?.status === 'actionable'
+        ? {decision:'continue', reason:'Check the requested OmO run '+target.runId+' against its task evidence. Finish remaining work or report a concrete blocker.'}
+        : {};
+    }
+    default: return {};
+  }
+}
+
+try {
+  console.log(JSON.stringify(await handle(JSON.parse(readFileSync(0,'utf8')),process.env.PLUGIN_DATA)));
+} catch (error) {
+  console.error('OmO lifecycle:',error.message);
+  console.log('{}');
+}

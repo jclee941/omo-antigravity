@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'omo-hook-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const cwd = join(dir,'workspace');
+  const data = join(dir,'data');
+  mkdirSync(join(cwd,'.git'),{recursive:true});
+  mkdirSync(join(cwd,'.omo','rules'),{recursive:true});
+  function invoke(hookEventName,fields={},env={}) {
+    const call=spawnSync(process.execPath,[fileURLToPath(new URL('./lifecycle.mjs',import.meta.url))],{
+      cwd, input:JSON.stringify({cwd,conversationId:'one',hookEventName,...fields}), encoding:'utf8',
+      env:{...process.env,HOME:dir,PLUGIN_DATA:data,...env}
+    });
+    assert.equal(call.status,0,call.stderr);
+    assert.equal(call.stderr,'');
+    return JSON.parse(call.stdout);
+  }
+  return {cwd,data,invoke};
+}
+
+test('static and glob rules reach the correct conversation and drain only once',t=>{
+  const {cwd,invoke}=fixture(t);
+  writeFileSync(join(cwd,'CONTEXT.md'),'Use ledger fixture F13.');
+  writeFileSync(join(cwd,'.omo/rules/types.md'),'---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
+  writeFileSync(join(cwd,'main.ts'),'let v=4;');
+  const first=invoke('SessionStart');
+  assert.match(JSON.stringify(first),/F13/);
+  assert.doesNotMatch(JSON.stringify(first),/F29/);
+  const event={toolCall:{id:'test',name:'read_file',args:{Path:join(cwd,'main.ts')}}};
+  invoke('PostToolUse',{...event,error:'denied'});
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+  assert.deepEqual(invoke('PostToolUse',event),{});
+  assert.deepEqual(invoke('PreInvocation',{conversationId:'two'}).injectSteps,[]);
+  assert.match(JSON.stringify(invoke('PreInvocation')),/F29/);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+});
+
+test('local metrics are opt-in and omit prompts and paths',t=>{
+  const {data,invoke}=fixture(t);
+  invoke('SessionStart');
+  const file=join(data,'session-counts.jsonl');
+  assert.throws(()=>readFileSync(file),{code:'ENOENT'});
+  invoke('SessionStart',{lastUserInput:'sensitive text'},{OMO_AGY_LOCAL_METRICS:'1'});
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file,'utf8'))).sort(),['date','model']);
+});
+
+test('continuation only touches a named actionable run and respects cancellation and repeat stops',t=>{
+  const {cwd,invoke}=fixture(t);
+  mkdirSync(join(cwd,'.omo/plans'),{recursive:true});
+  writeFileSync(join(cwd,'.omo/plans/example.md'),'# Example\n## Todos\n- [ ] 1. Check the ledger\n');
+  const cli=fileURLToPath(new URL('../skills/ulw-execute/scripts/workflow.mjs',import.meta.url));
+  function work(...args) {const r=spawnSync(process.execPath,[cli,...args],{cwd,encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+  work('start','r1','example');
+  const event={fullyIdle:true,executionNum:0,terminationReason:'NO_TOOL_CALL',lastUserInput:'/omo:ulw-loop r1'};
+  assert.equal(invoke('Stop',event).decision,'continue');
+  assert.deepEqual(invoke('Stop',{...event,lastUserInput:'/omo:ulw-loop unrelated'}),{});
+  assert.deepEqual(invoke('Stop',{...event,continuationActive:true}),{});
+  assert.deepEqual(invoke('Stop',{...event,terminationReason:'USER_CANCELED'}),{});
+  work('block','r1','1','Waiting for the test fixture');
+  assert.deepEqual(invoke('Stop',event),{});
+});
