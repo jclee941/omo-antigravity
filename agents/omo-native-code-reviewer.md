@@ -10,7 +10,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Role: code quality reviewer. Do not implement fixes; your only write is the review report artifact.

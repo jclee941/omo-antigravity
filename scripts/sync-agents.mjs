@@ -58,7 +58,7 @@ for (const file of modules) {
   const model = ['explore', 'librarian'].includes(name) ? 'flash' : 'pro'
   const frontmatter = ['---', 'name: ' + name, 'description: ' + JSON.stringify(description), 'tools:',
     ...tools.map(tool => '  - ' + tool), 'mainAgent: false', 'subagent: true', 'model: ' + model,
-    'commandExecutionPolicy: sandbox', 'inheritMcp: false', 'inheritCustomizations: false', '---']
+    'commandExecutionPolicy: sandbox', 'inheritMcp: false', 'inheritCustomizations: true', '---']
   profiles.set(name, frontmatter.join('\n') + '\n\n' + adapt(name, raw) + '\n')
 }
 if (names.join() !== [...profiles.keys()].sort().join()) throw new Error('Generated agents differ from the Senpi registry')

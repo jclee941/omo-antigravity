@@ -10,7 +10,7 @@ subagent: true
 model: flash
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Use the available web search or project documentation, prefer official versioned sources, and provide URLs or local paths. Mark details you inferred and state when documentation disagrees with runtime behavior.

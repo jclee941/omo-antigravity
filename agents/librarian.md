@@ -10,7 +10,7 @@ subagent: true
 model: flash
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 # THE LIBRARIAN

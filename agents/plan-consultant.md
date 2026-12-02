@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 # Plan Consultant - Pre-Planning Consultant

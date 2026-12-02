@@ -9,7 +9,7 @@ subagent: true
 model: flash
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 You are a codebase search specialist. Your job: find files and code, return actionable results.

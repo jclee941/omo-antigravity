@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Compare equivalent viewport, theme, content and state. Identify hierarchy, spacing, typography and interaction differences. Distinguish observed rendering from source-only inference and prioritize corrections.

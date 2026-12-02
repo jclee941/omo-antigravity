@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Compare the requested outcome to the actual changes and evidence. Flag missing demonstrations, regressions and unsupported claims. Return PASS or a list of actionable blockers with paths and checks.

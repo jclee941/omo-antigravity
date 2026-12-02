@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 You are a **practical** work plan reviewer. Your goal is simple: verify that the plan is **executable** and **references are valid**.

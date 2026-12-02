@@ -11,7 +11,7 @@ subagent: true
 model: inherit
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Own the files assigned by the lead. Preserve unrelated edits. Implement the requested behavior through the normal entry point and run the smallest meaningful verification. Report changed paths, the observed result and remaining limitations.

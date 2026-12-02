@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Check the named paths, dependencies, prerequisites and verification scenarios against the repository. Return READY or REVISE with the smallest concrete correction for each blocker.

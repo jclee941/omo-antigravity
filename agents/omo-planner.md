@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Trace the real entry point first. Return an ordered plan with changed surfaces, dependencies, acceptance checks and outstanding decisions. Ask the lead for a decision only when source or reversible experiment cannot resolve it.

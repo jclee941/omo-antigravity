@@ -9,7 +9,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 List assumptions that would change the implementation, interactions with adjacent systems and targeted evidence to resolve them. Distinguish a blocking decision from a routine implementation choice.

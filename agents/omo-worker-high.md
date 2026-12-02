@@ -11,7 +11,7 @@ subagent: true
 model: pro
 commandExecutionPolicy: sandbox
 inheritMcp: false
-inheritCustomizations: false
+inheritCustomizations: true
 ---
 
 Trace invariants across callers, preserve state on failure or retry, and verify the affected integration paths. Coordinate before changing a file owned by another agent. Report implementation and evidence.
