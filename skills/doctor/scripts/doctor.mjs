@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--source' || !args[1])) {
@@ -11,6 +11,31 @@ if (args.length && (args.length !== 2 || args[0] !== '--source' || !args[1])) {
 const checks = [];
 const record = (check, status, detail) => checks.push({ check, status, detail });
 const manifest = root => JSON.parse(readFileSync(join(root, 'plugin.json'), 'utf8'));
+// The entries scripts/install.sh copies into the package.
+const PACKAGED = ['plugin.json', 'upstream.lock.json', 'README.md', 'agents', 'skills', 'rules', 'runtime', 'mcp_config.json',
+  'hooks.json', 'licenses', 'docs', 'hooks/ultrawork.mjs', 'hooks/lifecycle.mjs'];
+
+function filesUnder(root, entries) {
+  const files = new Map();
+  for (const entry of entries) {
+    const path = join(root, entry);
+    const stats = statSync(path, { throwIfNoEntry: false });
+    if (stats?.isFile()) files.set(entry, path);
+    if (!stats?.isDirectory()) continue;
+    for (const item of readdirSync(path, { recursive: true, withFileTypes: true })) {
+      const file = join(item.parentPath, item.name);
+      if (item.isFile()) files.set(relative(root, file), file);
+    }
+  }
+  return files;
+}
+
+function differingFiles(checkout, installed) {
+  const source = filesUnder(checkout, PACKAGED);
+  const copy = filesUnder(installed, readdirSync(installed));
+  return [...new Set([...source.keys(), ...copy.keys()])].sort().filter(name =>
+    !source.has(name) || !copy.has(name) || !readFileSync(source.get(name)).equals(readFileSync(copy.get(name))));
+}
 
 function executable(names) {
   for (const name of names.filter(Boolean)) {
@@ -58,6 +83,10 @@ function inspectPlugin() {
     const source = manifest(root);
     record('checkout version', source.name === 'omo' && source.version === installed.version ? 'PASS' : 'WARN', {
       checkout: root, sourceVersion: source.version, installedVersion: installed.version,
+    });
+    const differing = differingFiles(root, plugin.path);
+    record('checkout content', differing.length === 0 ? 'PASS' : 'WARN', {
+      checkout: root, differingFiles: differing.length, examples: differing.slice(0, 8),
     });
   }
 }

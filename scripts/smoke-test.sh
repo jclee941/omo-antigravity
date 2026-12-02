@@ -38,6 +38,16 @@ jq -e '
 jq -e '."omo-ultrawork" | .enabled != false and any(.PreInvocation[]?; (.command | length) > 0)' \
   "$installed/hooks.json" >/dev/null
 
+# The doctor compares every packaged file with the checkout, so one changed file is reported.
+doctor_content() {
+  env -i HOME="$scratch/home" PATH="$PATH" node "$installed/skills/doctor/scripts/doctor.mjs" --source "$root" |
+    jq -c '.checks[] | select(.check == "checkout content") | {status, examples: .detail.examples}'
+}
+[[ $(doctor_content) == '{"status":"PASS","examples":[]}' ]]
+echo >> "$installed/agents/omo-lead.md"
+[[ $(doctor_content) == '{"status":"WARN","examples":["agents/omo-lead.md"]}' ]]
+cp "$root/agents/omo-lead.md" "$installed/agents/omo-lead.md"
+
 # agy can notify a stdio server of workspace roots before initializing it.
 jq -nc '{jsonrpc:"2.0",method:"notifications/roots/list_changed"},
   {jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-03-26",
