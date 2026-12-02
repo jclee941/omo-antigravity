@@ -17,14 +17,21 @@ model_args=()
 if [[ -n ${OMO_AGY_TEST_MODEL:-} ]]; then
   model_args=(--model "$OMO_AGY_TEST_MODEL")
 fi
+cli_status=0
 agy --agent omo-lead "${model_args[@]}" --mode accept-edits --print-timeout 300s --output-format stream-json \
-  -p "$prompt" > "$scratch/trace.jsonl"
+  -p "$prompt" > "$scratch/trace.jsonl" || cli_status=$?
 
-jq -es 'last | .event == "result" and .result.status == "SUCCESS" and
-  ((.result.denied_actions // []) | length == 0)' "$scratch/trace.jsonl" >/dev/null || {
-  jq -c 'select(.event == "result") | .result | {status, error, denied_actions}' "$scratch/trace.jsonl" >&2
+if ((cli_status != 0)) || ! jq -es '
+  all(.[]; .step_update.state != "ERROR") and
+  (last | .event == "result" and .result.status == "SUCCESS" and
+    ((.result.denied_actions // []) | length == 0))
+' "$scratch/trace.jsonl" >/dev/null; then
+  jq -c 'if .step_update.state == "ERROR" then .step_update | {step_index, tool_name, error: .tool_info.error}
+    elif .event == "result" then .result | {status, error, denied_actions}
+    else empty end' "$scratch/trace.jsonl" >&2
+  if ((cli_status != 0)); then exit "$cli_status"; fi
   exit 1
-}
+fi
 cmp CACHE.md <(echo 'Cache segments: 17')
 cmp settings.ini <(echo 'CACHE_SEGMENTS=17')
 if [[ ${1:-} == --direct ]]; then
