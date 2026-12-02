@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +74,19 @@ test('local metrics are opt-in and omit prompts and paths',t=>{
   assert.throws(()=>readFileSync(file),{code:'ENOENT'});
   invoke('SessionStart',{lastUserInput:'sensitive text'},{OMO_AGY_LOCAL_METRICS:'1'});
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file,'utf8'))).sort(),['date','model']);
+});
+
+test('session start removes state that no conversation has used for thirty days',t=>{
+  const {data,invoke}=fixture(t);
+  const idle=new Date(Date.now()-31*24*60*60*1000);
+  mkdirSync(join(data,'sessions'),{recursive:true});
+  for (const name of ['idle','recent']) {
+    mkdirSync(join(data,'feedback',name),{recursive:true});
+    writeFileSync(join(data,'sessions',name+'.json'),'{}');
+  }
+  for (const path of ['feedback/idle','sessions/idle.json']) utimesSync(join(data,path),idle,idle);
+  invoke('SessionStart');
+  assert.deepEqual(['feedback/idle','sessions/idle.json','feedback/recent','sessions/recent.json'].map(path=>existsSync(join(data,path))),[false,false,true,true]);
 });
 
 test('continuation only touches a named actionable run and respects cancellation and repeat stops',t=>{

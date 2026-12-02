@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +45,20 @@ function drainNotes(directory) {
     finally { unlinkSync(claim); }
   }
   return notes;
+}
+
+const IDLE_STATE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function removeIdleState(data) {
+  const cutoff = Date.now() - IDLE_STATE_MS;
+  for (const folder of ['sessions', 'feedback']) {
+    const parent = join(data, folder);
+    if (!existsSync(parent)) continue;
+    for (const name of readdirSync(parent)) {
+      const entry = join(parent, name);
+      if (statSync(entry, {throwIfNoEntry:false})?.mtimeMs < cutoff) rmSync(entry, {recursive:true, force:true});
+    }
+  }
 }
 
 function editedFile(event) {
@@ -97,6 +111,7 @@ async function handle(event, data) {
   const input = asInput(event);
   switch (event.hookEventName) {
     case 'SessionStart': {
+      removeIdleState(data);
       if (process.env.OMO_AGY_LOCAL_METRICS === '1') {
         mkdirSync(data,{recursive:true,mode:0o700});
         appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
