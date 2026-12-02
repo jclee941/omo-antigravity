@@ -5,7 +5,7 @@ description: "List, search and reconstruct local Antigravity and other coding-ag
 
 # Coding agent sessions
 
-Use the terminal and Bun 1.4+ with the bundled CLI. In the examples, replace `<skill-dir>` with the absolute directory of this loaded SKILL.md. Send each command with the resolved path directly as a single terminal invocation. A shell assignment or chained command changes how Antigravity matches command permissions. Prefer one named product, project, time range and small result limit. A source filter bounds store scanning. A time filter bounds returned rows.
+Use the terminal and Bun 1.4+ with the bundled CLI. In the examples, replace `<skill-dir>` with the absolute directory of this loaded SKILL.md. Send each command with the resolved path directly as a single terminal invocation. A shell assignment or chained command changes how Antigravity matches command permissions. Prefer one named product, project, time range and small result limit. Use `--source` to scan only the selected agent’s stores. Without it the CLI scans all supported sources before applying `--since` and `--limit` to the results.
 
 ```sh
 bun "<skill-dir>/scripts/cli.ts" sessions list --source agy --since 7d --limit 10
