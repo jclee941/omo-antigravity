@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -23,6 +23,20 @@ async function workspace(t) {
     async json(entry, ...args) { return JSON.parse(await this.cli(entry, ...args)) },
   }
 }
+
+test('scaffolding preserves a writable draft whose contents cannot be read', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async t => {
+  const work = await workspace(t)
+  const drafts = join(work.cwd, '.omo/drafts')
+  const draft = join(drafts, 'cache.md')
+  await mkdir(drafts, { recursive: true })
+  await writeFile(draft, 'Owner decisions\n')
+  await chmod(draft, 0o200)
+  await assert.rejects(work.cli(scaffold, 'cache', '--draft-only'), /EACCES/)
+  await chmod(draft, 0o600)
+  assert.equal(await readFile(draft, 'utf8'), 'Owner decisions\n')
+})
 
 test('an approved plan resumes concurrent tasks in fresh processes and refuses unfinished delivery', async t => {
   const work = await workspace(t)

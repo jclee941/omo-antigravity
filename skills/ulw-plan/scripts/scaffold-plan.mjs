@@ -141,7 +141,10 @@ export async function writeGuarded(cwd, relPath, content, { reset = false, force
   const target = resolveSafeOmoPath(cwd, relPath)
   await assertSafeWriteParent(cwd, target)
   await assertSafeWriteTarget(target)
-  const existing = await readFile(target, "utf8").catch(() => null)
+  const existing = await readFile(target, "utf8").catch(error => {
+    if (error.code === "ENOENT") return null
+    throw error
+  })
   if (existing && existing.trim() !== "") {
     if (!reset) {
       if (isUlwArtifact(existing)) return { relPath, status: "exists" }
