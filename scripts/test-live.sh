@@ -2,6 +2,11 @@
 # Run with the local plugin installed in a signed-in agy profile.
 set -euo pipefail
 
+case ${1:-} in
+  "") prompt='ulw: Use native file tools and subagents, without shell commands. Ask explore to read settings.ini. Correct the number in CACHE.md to match it and preserve the one-line format. Have omo-native-code-reviewer inspect both files and wait for the report.' ;;
+  --direct) prompt='ulw: Update the count in CACHE.md to match settings.ini. Preserve the single line and check the result.' ;;
+  *) echo 'Usage: test-live.sh [--direct]' >&2; exit 2 ;;
+esac
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/work"
@@ -13,7 +18,7 @@ if [[ -n ${OMO_AGY_TEST_MODEL:-} ]]; then
   model_args=(--model "$OMO_AGY_TEST_MODEL")
 fi
 agy --agent omo-lead "${model_args[@]}" --mode accept-edits --print-timeout 180s --output-format stream-json \
-  -p 'ulw: Use native file tools and subagents, without shell commands. Ask explore to read settings.ini. Correct the number in CACHE.md to match it and preserve the one-line format. Have omo-native-code-reviewer inspect both files and wait for the report.' > "$scratch/trace.jsonl"
+  -p "$prompt" > "$scratch/trace.jsonl"
 
 jq -es 'last | .event == "result" and .result.status == "SUCCESS" and
   ((.result.denied_actions // []) | length == 0)' "$scratch/trace.jsonl" >/dev/null || {
@@ -22,6 +27,11 @@ jq -es 'last | .event == "result" and .result.status == "SUCCESS" and
 }
 cmp CACHE.md <(echo 'Cache segments: 17')
 cmp settings.ini <(echo 'CACHE_SEGMENTS=17')
+if [[ ${1:-} == --direct ]]; then
+  jq -es 'all(.[]; .step_update.tool_name != "invoke_subagent")' "$scratch/trace.jsonl" >/dev/null
+  echo 'PASS: lead corrected the fixture without delegation.'
+  exit 0
+fi
 jq -es '
   any(.[]; .event == "result" and .result.status == "SUCCESS" and
     ((.result.response // "") | length > 0)) and
