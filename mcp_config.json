@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "lsp": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/runtime/lsp/cli.js",
+        "mcp"
+      ],
+      "env": {
+        "OMO_LSP_DAEMON_DIR": "${PLUGIN_DATA}/lsp",
+        "LSP_TOOLS_MCP_PROJECT_CONFIG": ".omo/lsp-client.json",
+        "LSP_TOOLS_MCP_USER_CONFIG": ".gemini/config/lsp-client.json",
+        "LSP_TOOLS_MCP_INSTALL_DECISIONS": ".gemini/config/lsp-install-decisions.json"
+      }
+    },
+    "git_bash": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/runtime/git-bash/cli.mjs",
+        "mcp"
+      ]
+    },
+    "context7": {
+      "serverUrl": "https://mcp.context7.com/mcp"
+    },
+    "grep_app": {
+      "serverUrl": "https://mcp.grep.app"
+    }
+  }
+}
