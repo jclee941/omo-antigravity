@@ -5455,7 +5455,7 @@ async function aggregateDiagnosticsForDirectory(directory, extension, severity, 
     `Directory: ${absDir}`,
     `Extension: ${extension}`,
     `Files scanned: ${filesToProcess.length}${wasCapped ? ` (capped at ${maxFiles})` : ""}`,
-    `Files with errors: ${fileErrors.length}`,
+    `Files that could not be checked: ${fileErrors.length}`,
     `Total diagnostics: ${allDiagnostics.length}`
   ];
   if (fileErrors.length > 0) {
