@@ -25,12 +25,16 @@ function asInput(event) {
 }
 
 // agy accepts context at PreInvocation. Each edit publishes its feedback atomically.
-function queueNote(directory, text) {
-  if (!text) return;
+function queueNotes(directory, ...messages) {
+  const notes = messages.filter(Boolean);
+  if (!notes.length) return;
   mkdirSync(directory, {recursive:true, mode:0o700});
-  const entry = join(directory, Date.now() + '-' + randomUUID());
-  writeFileSync(entry + '.tmp', text.slice(0, 16000), {mode:0o600});
-  renameSync(entry + '.tmp', entry + '.txt');
+  const batch = join(directory, Date.now() + '-' + randomUUID());
+  for (const [index, text] of notes.entries()) {
+    const entry = batch + '-' + String(index).padStart(6, '0');
+    writeFileSync(entry + '.tmp', text.slice(0, 16000), {mode:0o600});
+    renameSync(entry + '.tmp', entry + '.txt');
+  }
 }
 
 function drainNotes(directory) {
@@ -134,7 +138,7 @@ function instructions(directory, paths) {
     if (!statSync(path, {throwIfNoEntry:false})?.isFile()) return [];
     const text = readFileSync(path, 'utf8').trim();
     return text && claim(directory, path + '\0' + text) ? ['Instructions from: ' + path + '\n\n' + text.slice(0, MAX_INSTRUCTION_CHARS)] : [];
-  }).join('\n\n');
+  });
 }
 
 // agy loads only the root AGENTS.md and GEMINI.md, and the rules engine needs a condition in a rule file.
@@ -142,7 +146,7 @@ function unloadedRootInstructions(cwd) {
   const hostLoadsRootFile = ['AGENTS.md', 'GEMINI.md'].some(name => existsSync(join(cwd, name)));
   const unconditionalRules = ['.omo/rules', '.claude/rules'].map(folder => join(cwd, folder)).filter(existsSync)
     .flatMap(folder => readdirSync(folder, {recursive:true}).filter(name => name.endsWith('.md')).sort().map(name => join(folder, name)))
-    .filter(path => statSync(path, {throwIfNoEntry:false})?.isFile() && !readFileSync(path, 'utf8').startsWith('---'));
+    .filter(path => statSync(path, {throwIfNoEntry:false})?.isFile() && !/^\uFEFF?---/.test(readFileSync(path, 'utf8')));
   return [...(hostLoadsRootFile ? [] : [join(cwd, 'CLAUDE.md')]), join(cwd, '.cursorrules'), ...unconditionalRules];
 }
 
@@ -180,7 +184,7 @@ async function handle(event, data) {
         appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
       }
       const unloaded = instructions(directory, unloadedRootInstructions(cwd));
-      const messages = [runRules('SessionStart', input), unloaded && '## Project Instructions\n\n' + unloaded];
+      const messages = [runRules('SessionStart', input), ...unloaded.map(guide => '## Project Instructions\n\n' + guide)];
       if (!lead) messages.push('Return your completed findings and artifact paths in your final response. Antigravity delivers that response to the calling agent when you go idle. For an intermediate update with send_message, copy the full sender ID from the host message that assigned your task.');
       if (lead && process.env.OMO_AGY_UPDATE_CHECKOUT) {
         const {checkForUpdate} = await import('../skills/doctor/scripts/update-notice.mjs');
@@ -199,17 +203,17 @@ async function handle(event, data) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
         const toolUse = (event.toolCall.id ?? String(event.stepIdx)) + (index ? ':' + index : '');
-        queueNote(directory,runRules('PostToolUse',{...input, tool_name:file.name, tool_use_id:toolUse, tool_input:{path:file.path}}, Math.min(3000, remaining)));
+        queueNotes(directory,runRules('PostToolUse',{...input, tool_name:file.name, tool_use_id:toolUse, tool_input:{path:file.path}}, Math.min(3000, remaining)));
         const guides = instructions(directory, nestedGuides(cwd, file.path));
-        queueNote(directory, guides && 'Additional project instructions matched for ' + relative(cwd, resolve(cwd, file.path)) + ':\n\n' + guides);
-        queueNote(directory,commentFeedback(input,file));
+        queueNotes(directory, ...guides.map(guide => 'Additional project instructions matched for ' + relative(cwd, resolve(cwd, file.path)) + ':\n\n' + guide));
+        queueNotes(directory,commentFeedback(input,file));
         if (file.name !== 'read') edited.push(file);
       }
       const remaining = deadline - Date.now();
       if (remaining > 0 && edited.length) {
         const signal = AbortSignal.timeout(Math.min(6000, remaining));
         const notes = await Promise.all(edited.map(file => diagnostics(event,file,data,signal)));
-        for (const note of notes) queueNote(directory,note);
+        queueNotes(directory,...notes);
       }
       return {};
     }

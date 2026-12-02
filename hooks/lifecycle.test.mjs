@@ -28,7 +28,7 @@ function fixture(t) {
 test('static and glob rules reach the correct conversation and drain only once',t=>{
   const {cwd,invoke}=fixture(t);
   writeFileSync(join(cwd,'CONTEXT.md'),'Use ledger fixture F13.');
-  writeFileSync(join(cwd,'.omo/rules/types.md'),'---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
+  writeFileSync(join(cwd,'.omo/rules/types.md'),'\uFEFF---\nglobs: ["**/*.ts"]\n---\nPreserve type witness F29.');
   writeFileSync(join(cwd,'main.ts'),'let v=4;');
   const first=invoke('SessionStart');
   assert.ok(first.injectSteps.every(step => Object.keys(step).join() === 'systemMessage' && typeof step.systemMessage.systemMessage === 'string' && step.systemMessage.systemMessage.length > 0));
@@ -68,6 +68,28 @@ test('instruction files that the host and the rules engine skip reach the conver
   const other=JSON.stringify(invoke('SessionStart',{conversationId:'two'}));
   assert.match(other,/C12/);
   assert.doesNotMatch(other,/C11/);
+});
+
+test('large nested guides reach the model in ancestor order without dropping later guides',t=>{
+  const {cwd,invoke}=fixture(t);
+  const target=join(cwd,'src','feature','lib','main.ts');
+  mkdirSync(join(cwd,'src','feature','lib'),{recursive:true});
+  const guides=['A'.repeat(9000)+' outer', 'B'.repeat(9000)+' middle', 'inner'];
+  for (const [i,folder] of ['src','src/feature','src/feature/lib'].entries()) {
+    writeFileSync(join(cwd,folder,'AGENTS.md'), guides[i]);
+  }
+  writeFileSync(target,'let x=1;');
+  const read={toolCall:{id:'read',name:'read_file',args:{Path:target}}};
+  invoke('PostToolUse',read);
+  const delivered=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage).join('\n');
+  let offset=0;
+  for (const guide of guides) {
+    const position=delivered.indexOf(guide,offset);
+    assert.ok(position>=offset,'expected the complete next ancestor guide');
+    offset=position+guide.length;
+  }
+  invoke('PostToolUse',read);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
 });
 
 test('a successful edit delivers errors from the workspace language server by default', {
