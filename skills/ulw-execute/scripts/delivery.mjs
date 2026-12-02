@@ -43,10 +43,7 @@ export function lanes(events) {
   return [...records.values()]
 }
 
-export function isFinal(plan, task) {
-  return /^##\s+final verification wave\s*$/i.test(
-    plan.source.split('\n').slice(0, task.line - 1).reverse().find(line => /^#{1,2}\s/.test(line))?.trim() ?? '')
-}
+export { isFinal } from './plan.mjs'
 
 export function qaReceipt(file) {
   const path = resolve(required(file, 'a final QA artifact path'))

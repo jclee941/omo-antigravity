@@ -9,12 +9,9 @@ export function readPlan(slug) {
   return parsePlan(slug, source)
 }
 
-function parsePlan(slug, source) {
-  const digest = createHash('sha256').update(source).digest('hex')
-  const tasks = []
-  const scoped = /^##\s+(?:todos|final verification wave)\s*$/im.test(source)
-  let selected = !scoped
+function* planLines(source) {
   let fence = null
+  let heading = ''
   for (const [index, line] of source.split(/\r?\n/).entries()) {
     const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})/)
     if (delimiter) {
@@ -24,8 +21,28 @@ function parsePlan(slug, source) {
       continue
     }
     if (fence) continue
-    if (scoped && /^#{1,2}\s/.test(line)) selected = /^##\s+(?:todos|final verification wave)\s*$/i.test(line)
-    if (!selected) continue
+    if (/^#{1,2}\s/.test(line)) heading = line
+    yield { index, line, heading }
+  }
+}
+
+const finalWave = /^##\s+final verification wave\s*$/i
+const taskSection = heading => /^##\s+todos\s*$/i.test(heading) || finalWave.test(heading)
+
+export function isFinal(plan, task) {
+  for (const { index, heading } of planLines(plan.source)) {
+    if (index + 1 === task.line) return finalWave.test(heading)
+  }
+  return false
+}
+
+function parsePlan(slug, source) {
+  const digest = createHash('sha256').update(source).digest('hex')
+  const tasks = []
+  const lines = [...planLines(source)]
+  const scoped = lines.some(({heading}) => taskSection(heading))
+  for (const {index, line, heading} of lines) {
+    if (scoped && !taskSection(heading)) continue
     const item = line.match(/^- \[([ xX~])\]\s+(.+?)\s*$/)
     if (!item) continue
     const named = item[2].match(/^([A-Za-z]*\d+)[.)]\s+(.+)$/)

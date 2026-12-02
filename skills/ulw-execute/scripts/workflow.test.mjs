@@ -176,6 +176,11 @@ async function gitFixture(t) {
 
 test('light profile uses a single real Git checkout, a reusable final QA receipt and safe cleanup', async t => {
   const { work, git } = await gitFixture(t)
+  const plan = [
+    '## Todos', '```md', '## Final verification wave', '```', '- [ ] 1. Check a value',
+    '## Final verification wave', '~~~md', '## Todos', '~~~', '- [ ] F3. Real manual QA',
+  ].join('\n')
+  await writeFile(join(work.cwd, '.omo/plans/check.md'), plan)
   await work.cli(workflow, 'start', 'one', 'check', '--light')
   const restored = (await work.json(workflow, 'resume', 'one')).runs[0]
   assert.equal(restored.policy.profile, 'light')
@@ -184,10 +189,11 @@ test('light profile uses a single real Git checkout, a reusable final QA receipt
   const tree = await work.json(laneCli, 'one', 'prepare', 'plan', 'HEAD')
   assert.equal(await git('-C', tree.path, 'branch', '--show-current'), tree.branch)
   assert.equal((await work.json(laneCli, 'one', 'prepare', 'plan', 'HEAD')).path, tree.path)
+  await writeFile(join(work.cwd, 'qa.txt'), 'CLI read one fixture row; missing input returned exit 1.')
+  await assert.rejects(work.cli(workflow, 'final-qa', 'one', 'qa.txt'), /Implementation tasks are still open/)
   await work.cli(workflow, 'begin', 'one', '1')
   await work.cli(workflow, 'done', 'one', '1')
   await assert.rejects(work.cli(workflow, 'finish', 'one'), /final-qa/)
-  await writeFile(join(work.cwd, 'qa.txt'), 'CLI read one fixture row; missing input returned exit 1.')
   const external = await workspace(t)
   await writeFile(join(external.cwd, 'borrowed.txt'), 'Evidence outside this project')
   await symlink(external.cwd, join(work.cwd, 'shortcut'), 'dir')
