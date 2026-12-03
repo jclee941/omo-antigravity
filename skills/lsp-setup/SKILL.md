@@ -15,7 +15,7 @@ The scan lists each detected language's primary server, executable and project c
 
 ## Configure
 
-The bundled daemon chooses a server by file extension. Use a project file `.omo/lsp-client.json` to change a built-in server's priority, extensions, initialization options or disabled state. The user-level path is `~/.gemini/config/lsp-client.json` for a custom command, its environment or an extension without a built-in server. Preserve existing entries. A project entry with the same ID takes precedence over the user entry.
+The bundled daemon chooses a server by file extension. Use a project file `.omo/lsp-client.json` (with `.codex/lsp-client.json` fallback when it stays inside the workspace) to change a built-in server's priority, extensions, initialization options or disabled state. The user-level path is `~/.gemini/config/lsp-client.json` (falling back to `~/.omo/lsp-client.json` and `~/.codex/lsp-client.json`) for a custom command, its environment or an extension without a built-in server. Preserve existing entries. A project entry with the same ID takes precedence over the user entry.
 
 ```json
 {"lsp":{"pyright":{"priority":100}}}

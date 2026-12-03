@@ -1,5 +1,7 @@
 # OmO Native agents on Antigravity
 
+**English** | [한국어](ko/upstream-agents.md) | [日本語](ja/upstream-agents.md) | [简体中文](zh-cn/upstream-agents.md)
+
 The Senpi task registry builds seven named subagents from the four curated read-only definitions and the three verification definitions. Antigravity loads one Markdown profile for each canonical name. The pinned registry, definitions and resolver are the source for this mapping. [Names](https://github.com/code-yeongyu/oh-my-openagent/blob/ffaca0ec04b8c18cd0f36cc1a32965250122a5df/packages/senpi-task/src/agents/builtin/names.ts) · [Registry assembly](https://github.com/code-yeongyu/oh-my-openagent/blob/ffaca0ec04b8c18cd0f36cc1a32965250122a5df/packages/senpi-task/src/agents/builtin/index.ts)
 
 | Native name | AgY tier | Role and observable output |
@@ -12,7 +14,7 @@ The Senpi task registry builds seven named subagents from the four curated read-
 | `omo-native-qa-executor` | pro | Exercise the real surface and write the manual QA matrix and evidence references. |
 | `omo-native-gate-reviewer` | pro | Recheck artifacts from implementation, review and QA against the user outcome; write the final gate decision. |
 
-The four curated profiles read files with `read_file` and list or search files with `run_command` (ls, find, rg or grep). The librarian also has host web search. Senpi's curated shell and provider-specific search broker is unavailable in those profiles. The three verification profiles can run commands and write their evidence. AgY enforces its tool and command permissions; report-only write scope is a role instruction. The lead supplies a workspace evidence directory. Host tools and capabilities available to the lead can supply further evidence to a delegate.
+The four curated profiles read files with `read_file` and list or search files with `run_command` (`ls`, `find`, `rg` or `grep`). The librarian also has host web search. Senpi's curated shell and provider-specific search broker is unavailable in those profiles. The three verification profiles can run commands and write their evidence. AgY enforces its tool and command permissions; report-only write scope is a role instruction. The lead supplies a workspace evidence directory. Host tools and capabilities available to the lead can supply further evidence to a delegate.
 
 The source resolver also recognizes the retired spellings `omo-senpi-code-reviewer`, `omo-senpi-qa-executor`, and `omo-senpi-gate-reviewer`. Antigravity callers use the corresponding `omo-native-*` names. [Upstream alias resolver](https://github.com/code-yeongyu/oh-my-openagent/blob/ffaca0ec04b8c18cd0f36cc1a32965250122a5df/packages/senpi-task/src/agents/builtin/legacy-agent-names.ts)
 
@@ -48,4 +50,4 @@ node scripts/sync-agents.mjs /path/to/oh-my-openagent --check
 agy plugin validate --strict --json .
 ```
 
-Without `--check`, the generator updates the seven canonical profiles. It reads Git objects at the pinned SHA and translates the upstream prompts, evidence locations and tool names to AgY. The helper profiles are maintained in this project.
+Without `--check`, the generator updates the seven canonical profiles. It reads Git objects at the pinned SHA and translates the upstream prompts, evidence locations and tool names (including `omo_lsp` operations in `plan-consultant`) to AgY. The helper profiles are maintained in this project.

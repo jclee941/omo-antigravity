@@ -497,9 +497,46 @@ test('packaged skills, agents, hooks, MCP config, and install/doctor lists uphol
 
   const installSh = readFileSync(join(root, 'scripts/install.sh'), 'utf8');
   const doctorMjs = readFileSync(join(root, 'skills/doctor/scripts/doctor.mjs'), 'utf8');
-  for (const entry of ['plugin.json', 'upstream.lock.json', 'agents', 'skills', 'rules', 'runtime', 'mcp_config.json', 'hooks.json', 'licenses', 'docs', 'ultrawork.mjs', 'lifecycle.mjs']) {
+  for (const entry of ['plugin.json', 'upstream.lock.json', 'README.md', 'README.ko.md', 'README.ja.md', 'README.zh-cn.md', 'agents', 'skills', 'rules', 'runtime', 'mcp_config.json', 'hooks.json', 'licenses', 'docs', 'ultrawork.mjs', 'lifecycle.mjs']) {
     assert.ok(installSh.includes(entry), `install.sh missing ${entry}`);
     assert.ok(doctorMjs.includes(entry), `doctor.mjs PACKAGED missing ${entry}`);
+  }
+
+  const slugify = heading => heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-');
+  const anchorsCache = new Map();
+  const anchorsFor = file => {
+    if (!anchorsCache.has(file)) {
+      const set = new Set();
+      for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+        const match = /^#{1,6}\s+(.+)$/.exec(line);
+        if (match) set.add(slugify(match[1]));
+      }
+      anchorsCache.set(file, set);
+    }
+    return anchorsCache.get(file);
+  };
+  const docFiles = [
+    'README.md', 'README.ko.md', 'README.ja.md', 'README.zh-cn.md',
+    'docs/compatibility.md', 'docs/upstream-agents.md',
+    'docs/ko/compatibility.md', 'docs/ko/upstream-agents.md',
+    'docs/ja/compatibility.md', 'docs/ja/upstream-agents.md',
+    'docs/zh-cn/compatibility.md', 'docs/zh-cn/upstream-agents.md',
+  ];
+  for (const relDoc of docFiles) {
+    const absDoc = join(root, relDoc);
+    assert.equal(existsSync(absDoc), true, `missing localized doc ${relDoc}`);
+    const noFence = readFileSync(absDoc, 'utf8').replace(/```[\s\S]*?```/g, '');
+    for (const match of noFence.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+      const href = match[1].trim();
+      if (!href || /^(?:https?:|mailto:|#|<)/i.test(href) || href.startsWith('/')) continue;
+      const [relTarget, hash] = href.split('#');
+      const resolved = resolve(dirname(absDoc), relTarget);
+      assert.equal(existsSync(resolved), true, `broken relative link in ${relDoc} -> ${href}`);
+      if (hash) {
+        assert.equal(statSync(resolved).isFile(), true, `anchor target is not a file in ${relDoc} -> ${href}`);
+        assert.equal(anchorsFor(resolved).has(hash), true, `broken anchor in ${relDoc} -> ${href}`);
+      }
+    }
   }
 });
 
