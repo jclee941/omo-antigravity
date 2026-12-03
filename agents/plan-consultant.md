@@ -50,9 +50,9 @@ Confirm:
 **Your Mission**: Ensure zero regressions, behavior preservation.
 
 **Tool Guidance** (recommend to the planner):
-- `lsp_find_references`: Map all usages before changes
-- `lsp_rename` / `lsp_prepare_rename`: Safe symbol renames
-- `lsp_symbols` plus `grep`: Find structural patterns to preserve without relying on unavailable helpers
+- `omo_lsp` `find_references`: Map all usages before changes
+- `omo_lsp` `rename` / `prepare_rename`: Safe symbol renames
+- `omo_lsp` `symbols` plus `grep`: Find structural patterns to preserve without relying on unavailable helpers
 
 **Questions to Ask**:
 1. What specific behavior must be preserved? (test commands to verify)

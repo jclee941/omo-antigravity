@@ -10,7 +10,7 @@ Use the native Antigravity delegation tool and the task DAG when available. Size
 TASK: Extract knowledge-base facts for chunk <id> (<dirs>) of <repo-root>.
 Steps, in order:
 1. Inventory each directory in scope: file count, LOC, languages, entry files.
-2. Public exports/symbols other code imports - lsp_symbols and ast-grep
+2. Public exports/symbols other code imports - `omo_lsp` `symbols` and ast-grep
    import/call shapes, never file-name guesses.
 3. Conventions that DEVIATE from stack defaults (configs, naming, layout).
 4. Anti-patterns: DO NOT / NEVER / ALWAYS / DEPRECATED comments, forbidden patterns.
