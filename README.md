@@ -1,5 +1,7 @@
 # OmO for Antigravity CLI
 
+**English** | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-cn.md)
+
 An independent community port of the official OmO/Senpi workflows to Antigravity CLI. The pinned upstream catalog defines 28 skills and seven named subagents. This package installs all those names plus seven host-integration skills and thirteen Antigravity helper profiles, for 35 skills and 20 agents total. It also registers project rules, lifecycle hooks and four MCP servers. Antigravity manages sign-in, models, subagents and permissions.
 
 ## Install
@@ -28,14 +30,16 @@ Select the **Antigravity** provider in the composer and choose the model there. 
 
 In an Antigravity conversation, type `$` to open the skill picker, select `omo:eval-integrity` or `omo:ultrawork`, and enter the task. If an existing session predates installation, use **Restart agent session** in the command palette before the next message. The built-in T3 provider exposes the model and permission mode. To select the custom primary `omo-lead` explicitly, use the terminal launch command above. [T3 composer guide](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/docs/user/composer.md#commands-and-skills)
 
+`/omo:coding-agent-sessions` automatically discovers both `~/.gemini/antigravity-cli/` and T3 Code Antigravity ACP stores under `~/.t3/userdata/providers/antigravity/*/antigravity-acp/`.
+
 ## Use it
 
-- **Coding.** Enter `ulw: fix the failing configuration test, trace the loader, run the test and review the diff`. The hook loads the ultrawork workflow. The lead can delegate discovery, implementation and review to different agents. Read-only agents list and search files through `run_command`. For headless runs, see [command permissions and sandboxing](docs/upstream-agents.md#command-permissions). Every delegated agent inherits project rules and hook feedback.
-- **Navigation and diagnostics.** Enter `/omo:lsp Find the definition of the symbol used at this file and position`. After a native file edit, the hook sends language-server findings to the next model call as a system message. The LSP MCP server holds its daemon for the whole session, so later edits reuse a running language server. The first edit per language still pays that server's start. Set `OMO_AGY_EDIT_DIAGNOSTICS=0` to turn off automatic checks. On-demand diagnostics and navigation remain available through the plugin's MCP server. A headless `-p` run of `/omo:lsp` needs an allow rule for the MCP tool it calls, such as `mcp(omo_lsp/diagnostics)`.
-- **Persistent work.** Use `/omo:ulw-plan` to draft a plan, then `/omo:ulw-execute` or `/omo:ulw-loop` to run it. The workspace ledger records task ownership, transitions, blockers and verification receipts. A later session can inspect and resume the run.
+- **Coding.** Enter `ulw: fix the failing configuration test, trace the loader, run the test and review the diff` (or `mass-ulw` / `mulw` for a dependency graph). The hook loads the ultrawork workflow while ignoring informational questions and negations in English and Korean, and honors `~/.omo/omo.jsonc` and `.omo/omo.jsonc` (`keyword_detector`, `disabled_skills`, `enabled_skills`, `[native]`). The lead can delegate discovery, implementation and review to different agents. Read-only agents list and search files through `run_command`. For headless runs, see [command permissions and sandboxing](docs/upstream-agents.md#command-permissions). Every delegated agent inherits project rules and hook feedback.
+- **Navigation and diagnostics.** Enter `/omo:lsp Find the definition of the symbol used at this file and position`. After a native file edit (including multi-edit `Edits` checks via `comment-checker` as `MultiEdit`), the hook sends comment-checker and language-server findings to the next model call as system messages. The LSP MCP server holds its daemon for the whole session, reuses a shared POSIX `/tmp` fallback socket when `PLUGIN_DATA` paths are long, and reads `.omo/lsp-client.json` and `~/.gemini/config/lsp-client.json` (with upstream `.codex` and `~/.omo` fallbacks). The first edit per language still pays that server's start. Set `OMO_AGY_EDIT_DIAGNOSTICS=0` to turn off automatic checks. On-demand diagnostics and navigation remain available through the plugin's MCP server. A headless `-p` run of `/omo:lsp` needs an allow rule for the MCP tool it calls, such as `mcp(omo_lsp/diagnostics)`.
+- **Persistent work.** Use `/omo:ulw-plan` to draft a plan, then `/omo:ulw-execute` or `/omo:ulw-loop` to run it. The workspace ledger records task ownership, transitions, blockers and verification receipts. A later session can inspect and resume the run. `ulw-execute` also interoperates with upstream `.omo/boulder.json` works (`import-boulder` and `start --sync-boulder`), and `SessionStart` surfaces unfinished runs and Boulder works.
 - **Teams.** Use `/omo:teammode` for a team with named owners. Antigravity runs the subagents. The local team roster and messages help the lead resume coordination.
-- **Git, GitHub, browser and data.** Use `/omo:git`, `/omo:github`, `/omo:browser` and `/omo:data-scientist`. The skills identify their own tool and authentication requirements. GitHub writes require user authorization; attaching to personal Chrome may require approval.
-- **Installation health.** Run `/omo:doctor`. The diagnostic script checks the installed plugin, strict validation, and tools needed for optional workflows. To update a clean tracking checkout, run `bash scripts/update.sh`.
+- **Git, GitHub, sessions, browser and data.** Use `/omo:git`, `/omo:github`, `/omo:coding-agent-sessions`, `/omo:browser` and `/omo:data-scientist`. The skills identify their own tool and authentication requirements. GitHub writes require user authorization; attaching to personal Chrome may require approval.
+- **Installation health.** Run `/omo:doctor`. The diagnostic script checks the installed plugin, strict validation, and tools needed for optional workflows. To update a clean tracking checkout, run `bash scripts/update.sh`. Optional environment flags enable read-only startup update notices (`OMO_AGY_UPDATE_CHECKOUT`) and local session counters (`OMO_AGY_LOCAL_METRICS=1`, honoring `telemetry.enabled: false` in `omo.jsonc`).
 
 For the canonical role names and category requirements, see [upstream agents](docs/upstream-agents.md). The full [compatibility and verification matrix](docs/compatibility.md) lists every shared skill and each LazyCodex component group.
 
@@ -50,11 +54,12 @@ The recorded audit opened with **Verdict: FAIL** and recommended evaluating the 
 ## Verify a checkout
 
 ```sh
+node scripts/check-upstream.mjs
+node --test hooks/*.test.mjs scripts/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
 bash scripts/smoke-test.sh
-node --test hooks/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
 ```
 
-The smoke test uses Bash, jq, Node and agy in a temporary profile without a model login. After installing in a signed-in profile, `bash scripts/test-live.sh` exercises an actual file edit and two named subagents using a disposable workspace and your configured account. Model-backed behavior also depends on host tool permissions.
+The unit and integration suite runs with Node.js (installing `clangd` exercises the real LSP diagnostic tests). The smoke test uses Bash, jq, Node and agy in a temporary profile without a model login. After installing in a signed-in profile, `bash scripts/test-live.sh` (or `--direct`, with optional `OMO_AGY_TEST_MODEL`) exercises an actual file edit and two named subagents (`explore` and `omo-native-code-reviewer`) using a disposable workspace and your configured account. Model-backed behavior also depends on host tool permissions.
 
 ## Source and licenses
 

@@ -12,8 +12,9 @@ const checks = [];
 const record = (check, status, detail) => checks.push({ check, status, detail });
 const manifest = root => JSON.parse(readFileSync(join(root, 'plugin.json'), 'utf8'));
 // The entries scripts/install.sh copies into the package.
-const PACKAGED = ['plugin.json', 'upstream.lock.json', 'README.md', 'agents', 'skills', 'rules', 'runtime', 'mcp_config.json',
-  'hooks.json', 'licenses', 'docs', 'hooks/ultrawork.mjs', 'hooks/lifecycle.mjs'];
+const PACKAGED = ['plugin.json', 'upstream.lock.json', 'README.md', 'README.ko.md', 'README.ja.md', 'README.zh-cn.md',
+  'agents', 'skills', 'rules', 'runtime', 'mcp_config.json', 'hooks.json', 'licenses', 'docs',
+  'hooks/ultrawork.mjs', 'hooks/lifecycle.mjs'];
 
 function filesUnder(root, entries) {
   const files = new Map();
