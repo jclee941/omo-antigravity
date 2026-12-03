@@ -27,4 +27,4 @@ jobs:
           fi
           clangd --version
       - run: node scripts/check-upstream.mjs
-      - run: node --test hooks/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
+      - run: node --test hooks/*.test.mjs scripts/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs

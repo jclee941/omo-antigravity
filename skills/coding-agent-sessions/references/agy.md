@@ -1,6 +1,6 @@
 # agy (Antigravity CLI) Sessions
 
-Source id `agy` (alias `antigravity`). Store: `~/.gemini/antigravity-cli/`; pass another copy with `root`.
+Source id `agy` (alias `antigravity`). Stores: `~/.gemini/antigravity-cli/` and T3 Code ACP stores under `~/.t3/userdata/providers/antigravity/*/antigravity-acp/`; pass another copy with `root`.
 
 | File | Holds |
 |---|---|

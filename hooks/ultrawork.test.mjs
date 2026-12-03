@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 const hookPath = path.join(pluginRoot, "hooks", "ultrawork.mjs");
 const marker = "OMO_ULTRAWORK_HOOK_MARKER_V1";
+const cleanHome = mkdtempSync(path.join(tmpdir(), "omo-ultrawork-home-"));
+process.once("exit", () => rmSync(cleanHome, { recursive: true, force: true }));
 
 test("injects the bundled skill for an explicit first invocation", () => {
   const result = runHook({ invocationNum: 0, lastUserInput: "/ulw: inspect this bug" });
@@ -124,12 +126,73 @@ test("missing or malformed transcripts fail open", () => {
   }
 });
 
-function runHook(input) {
+test("respects upstream omo.jsonc keyword_detector and disabled_skills settings", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "omo-ultrawork-cfg-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = path.join(dir, "home");
+  const cwd = path.join(dir, "project");
+  mkdirSync(path.join(home, ".omo"), { recursive: true });
+  mkdirSync(path.join(cwd, ".omo"), { recursive: true });
+
+  // User disables ultrawork via JSONC with comments, URL in string, and trailing comma.
+  writeFileSync(
+    path.join(home, ".omo", "omo.jsonc"),
+    `{
+      // schema URL must survive comment stripping
+      "$schema": "https://example.com/omo.schema.json",
+      /* block comment */
+      "keyword_detector": { "disabled_keywords": ["ultrawork"], },
+    }\n`,
+  );
+  assert.deepEqual(
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput: "ulw: fix parser", cwd }, { HOME: home }).stdout),
+    {},
+  );
+
+  // enabled_expansions excluding ultrawork suppresses injection; including it allows injection.
+  writeFileSync(
+    path.join(home, ".omo", "omo.jsonc"),
+    JSON.stringify({ keyword_detector: { enabled_expansions: ["team"] } }),
+  );
+  assert.deepEqual(
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput: "ulw: fix parser", cwd }, { HOME: home }).stdout),
+    {},
+  );
+
+  writeFileSync(
+    path.join(home, ".omo", "omo.jsonc"),
+    JSON.stringify({ keyword_detector: { enabled_expansions: ["ultrawork"] } }),
+  );
+  assert.ok(
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput: "ulw: fix parser", cwd }, { HOME: home }).stdout)
+      .injectSteps.length > 0,
+  );
+
+  // Project [native] disabled_skills overrides user allowance.
+  writeFileSync(
+    path.join(cwd, ".omo", "omo.jsonc"),
+    JSON.stringify({ "[native]": { disabled_skills: ["ultrawork"] } }),
+  );
+  assert.deepEqual(
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput: "ulw: fix parser", cwd }, { HOME: home }).stdout),
+    {},
+  );
+
+  // Malformed project omo.jsonc fails open.
+  writeFileSync(path.join(cwd, ".omo", "omo.jsonc"), "{ not valid json");
+  assert.ok(
+    JSON.parse(runHook({ invocationNum: 0, lastUserInput: "ulw: fix parser", cwd }, { HOME: home }).stdout)
+      .injectSteps.length > 0,
+  );
+});
+
+function runHook(input, env = {}) {
   const result = spawnSync(process.execPath, [hookPath], {
     cwd: pluginRoot,
     encoding: "utf8",
     input: JSON.stringify(input),
     timeout: 3000,
+    env: { ...process.env, HOME: cleanHome, ...env },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");

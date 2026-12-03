@@ -28,6 +28,9 @@ function adapt(name, raw) {
       .replace(/For source content, use GitHub API GET endpoints[^\n]+/, 'Use accessible public repository pages or immutable code already present in the workspace. Request additional material from the coordinator if an exact source cannot be verified.')
   } else if (name === 'plan-consultant') {
     prompt = prompt.replaceAll('(grep, find, read, bash)', '(read_file and read-only run_command)')
+      .replaceAll('`lsp_find_references`', '`omo_lsp` `find_references`')
+      .replaceAll('`lsp_rename` / `lsp_prepare_rename`', '`omo_lsp` `rename` / `prepare_rename`')
+      .replaceAll('`lsp_symbols`', '`omo_lsp` `symbols`')
       .replace(/3\. For unfamiliar technologies, use the structured read-only [^\n]+/, '3. For unfamiliar dependencies, request official primary source evidence from the coordinator.')
       .replace(/2\. External best practices via structured read-only [^\n]+\n3\. Official documentation via structured read-only [^\n]+/, '2. Request relevant external evidence from the librarian through the coordinator.\n3. Ground decisions in specific source locations or official documentation.')
       .replace(/## TOOL REFERENCE[\s\S]*?## CRITICAL RULES/, '## Antigravity tools\n\nUse the listed read-only file tools. Semantic search and external references can be supplied by the coordinator. Exact-provider design categories require an eligible upstream provider and model.\n\n## CRITICAL RULES')

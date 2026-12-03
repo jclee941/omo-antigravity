@@ -796,7 +796,9 @@ function createStandaloneMcpRequestContext(input = {}) {
   const cwd = canonicalCwd(input.cwd ?? env["LSP_TOOLS_MCP_CWD"] ?? process.cwd());
   const home = input.homeDir ?? homedir();
   const projectConfigPaths = translateProjectConfigEnv(env["LSP_TOOLS_MCP_PROJECT_CONFIG"], cwd);
-  const userConfigPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_USER_CONFIG"], home, ".codex/lsp-client.json");
+  const rawUserConfig = env["LSP_TOOLS_MCP_USER_CONFIG"];
+  const primaryUserConfig = translateHomeConfigEnv(rawUserConfig, home, ".codex/lsp-client.json");
+  const userConfigPath = resolveFallbackUserConfig(primaryUserConfig, home, rawUserConfig);
   const installDecisionsPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_INSTALL_DECISIONS"], home, ".codex/lsp-install-decisions.json");
   return parseLspRequestContext({
     cwd,
@@ -834,15 +836,43 @@ function parseLspRequestContext(value) {
     capabilities
   };
 }
+function isSafeProjectFallback(cwd, candidate) {
+  try {
+    const canonical = canonicalCwd(cwd);
+    return isPathInside(canonical, canonicalizeExistingOrNearestAncestor(candidate));
+  } catch {
+    return false;
+  }
+}
 function translateProjectConfigEnv(value, cwd) {
   if (value === undefined || value.length === 0)
     return [join(cwd, ".codex", "lsp-client.json")];
-  return value.split(delimiter).filter((entry) => entry.length > 0).map((entry) => isAbsolute(entry) ? entry : join(cwd, entry));
+  const rawEntries = value.split(delimiter).filter((entry) => entry.length > 0);
+  const paths = rawEntries.map((entry) => isAbsolute(entry) ? entry : join(cwd, entry));
+  const omoRel = rawEntries.some((entry) => !isAbsolute(entry) && entry.replaceAll("\\", "/") === ".omo/lsp-client.json");
+  if (omoRel) {
+    const codexFallback = join(cwd, ".codex", "lsp-client.json");
+    if (!paths.includes(codexFallback) && isSafeProjectFallback(cwd, codexFallback))
+      paths.push(codexFallback);
+  }
+  return paths;
 }
 function translateHomeConfigEnv(value, home, fallback) {
   if (value === undefined || value.length === 0)
     return join(home, fallback);
   return isAbsolute(value) ? value : join(home, value);
+}
+function resolveFallbackUserConfig(primary, home, configured) {
+  if (existsSync2(primary))
+    return primary;
+  if (configured && isAbsolute(configured))
+    return primary;
+  for (const rel of [".omo/lsp-client.json", ".codex/lsp-client.json"]) {
+    const candidate = join(home, rel);
+    if (candidate !== primary && existsSync2(candidate))
+      return candidate;
+  }
+  return primary;
 }
 function canonicalCwd(cwd) {
   const resolved = resolve(cwd);
@@ -6944,6 +6974,32 @@ function defaultDaemonPlatform() {
     path
   };
 }
+function liveOwnerSocket(canonicalVersionDir, platform) {
+  try {
+    const owner = JSON.parse(readFileSync(platform.path.join(canonicalVersionDir, "daemon.owner"), "utf8"));
+    const pid = owner?.pid;
+    const ep = owner?.endpoint;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0)
+      return null;
+    if (ep?.kind !== "unix" || typeof ep.path !== "string" || !platform.path.isAbsolute(ep.path))
+      return null;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (!error || error.code !== "EPERM")
+        return null;
+    }
+    const stat = lstatSync2(ep.path);
+    if (!stat.isSocket())
+      return null;
+    const uid = platform.getuid?.();
+    if (uid !== undefined && stat.uid !== uid)
+      return null;
+    return ep.path;
+  } catch {
+    return null;
+  }
+}
 function resolveSocketPath(dir, version, platform) {
   const canonicalVersionDir = platform.path.resolve(dir);
   if (platform.platform === "win32") {
@@ -6954,7 +7010,16 @@ function resolveSocketPath(dir, version, platform) {
   const natural = platform.path.join(canonicalVersionDir, "daemon.sock");
   if (natural.length < MAX_SOCKET_PATH_LENGTH)
     return natural;
-  return platform.path.join(platform.tmpdir(), `omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`, "daemon.sock");
+  const existing = liveOwnerSocket(canonicalVersionDir, platform);
+  if (existing)
+    return existing;
+  const fallbackDir = `omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`;
+  if (existsSync("/tmp")) {
+    const stableTmp = platform.path.join("/tmp", fallbackDir, "daemon.sock");
+    if (stableTmp.length < MAX_SOCKET_PATH_LENGTH)
+      return stableTmp;
+  }
+  return platform.path.join(platform.tmpdir(), fallbackDir, "daemon.sock");
 }
 function shortDigest(value) {
   return createHash2("sha256").update(value).digest("hex").slice(0, 16);
@@ -7541,14 +7606,10 @@ async function runMcpStdioProxy(options = {}) {
         const enclosing = clientRoots.filter((candidate) => isPathInside(candidate, target));
         root = enclosing.sort((left, right) => right.length - left.length)[0] ?? root;
       }
-      if (root === undefined)
-        return context;
-      let rootContext = rootContexts.get(root);
-      if (rootContext === undefined) {
-        rootContext = createStandaloneMcpRequestContext({ ...contextInput, cwd: root });
-        rootContexts.set(root, rootContext);
+      if (root === undefined) {
+        return options.context ?? createStandaloneMcpRequestContext(contextInput);
       }
-      return rootContext;
+      return createStandaloneMcpRequestContext({ ...contextInput, cwd: root });
     };
     const ensure = options.ensure ?? ensureLeasedDaemon;
     let warmup;

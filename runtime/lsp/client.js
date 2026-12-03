@@ -6330,6 +6330,32 @@ function defaultDaemonPlatform() {
     path
   };
 }
+function liveOwnerSocket(canonicalVersionDir, platform) {
+  try {
+    const owner = JSON.parse(readFileSync(platform.path.join(canonicalVersionDir, "daemon.owner"), "utf8"));
+    const pid = owner?.pid;
+    const ep = owner?.endpoint;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0)
+      return null;
+    if (ep?.kind !== "unix" || typeof ep.path !== "string" || !platform.path.isAbsolute(ep.path))
+      return null;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (!error || error.code !== "EPERM")
+        return null;
+    }
+    const stat = lstatSync(ep.path);
+    if (!stat.isSocket())
+      return null;
+    const uid = platform.getuid?.();
+    if (uid !== undefined && stat.uid !== uid)
+      return null;
+    return ep.path;
+  } catch {
+    return null;
+  }
+}
 function resolveSocketPath(dir, version, platform) {
   const canonicalVersionDir = platform.path.resolve(dir);
   if (platform.platform === "win32") {
@@ -6340,7 +6366,16 @@ function resolveSocketPath(dir, version, platform) {
   const natural = platform.path.join(canonicalVersionDir, "daemon.sock");
   if (natural.length < MAX_SOCKET_PATH_LENGTH)
     return natural;
-  return platform.path.join(platform.tmpdir(), `omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`, "daemon.sock");
+  const existing = liveOwnerSocket(canonicalVersionDir, platform);
+  if (existing)
+    return existing;
+  const fallbackDir = `omo-lsp-${version}-${shortDigest(canonicalVersionDir)}`;
+  if (existsSync("/tmp")) {
+    const stableTmp = platform.path.join("/tmp", fallbackDir, "daemon.sock");
+    if (stableTmp.length < MAX_SOCKET_PATH_LENGTH)
+      return stableTmp;
+  }
+  return platform.path.join(platform.tmpdir(), fallbackDir, "daemon.sock");
 }
 function shortDigest(value) {
   return createHash2("sha256").update(value).digest("hex").slice(0, 16);
