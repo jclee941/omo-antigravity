@@ -346,13 +346,64 @@ test('start --sync-boulder mirrors Antigravity run lifecycle to .omo/boulder.jso
   assert.equal(done.works['gamma-run'].status, 'completed')
   assert.ok(done.works['gamma-run'].ended_at)
 
-  // Symlinked .omo/boulder.json must be refused cleanly.
+  // Repeating start or finish on an already completed Boulder-backed run must preserve completion and ended_at.
+  const repeated = await work.json(workflow, 'start', 'gamma-run', 'gamma', '--sync-boulder')
+  assert.equal(repeated.status, 'completed')
+  const repeatedPlain = await work.json(workflow, 'start', 'gamma-run', 'gamma')
+  assert.equal(repeatedPlain.status, 'completed')
+  await work.cli(workflow, 'finish', 'gamma-run')
+  const stillDone = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.equal(stillDone.works['gamma-run'].status, 'completed')
+  assert.equal(stillDone.works['gamma-run'].ended_at, done.works['gamma-run'].ended_at)
+
+  // Starting a different plan or resurrecting a completed upstream work with an existing Boulder ID must fail without mutating Boulder or creating an orphan run.
+  await writeFile(join(work.cwd, '.omo/plans/delta.md'), '# Delta\n\n## Todos\n- [ ] 1. Verify delta\n')
+  await assert.rejects(work.cli(workflow, 'start', 'gamma-run', 'delta', '--sync-boulder'), /already belongs to/)
+  await writeFile(boulderPath, JSON.stringify({
+    schema_version: 2,
+    active_work_id: 'upstream-old',
+    works: {
+      'upstream-old': {
+        work_id: 'upstream-old',
+        active_plan: '.omo/plans/gamma.md',
+        plan_name: 'gamma',
+        status: 'active',
+        started_at: '2026-12-03T00:00:00Z',
+        session_ids: ['senpi:s1'],
+      },
+      'upstream-done': {
+        work_id: 'upstream-done',
+        active_plan: '.omo/plans/gamma.md',
+        plan_name: 'gamma',
+        status: 'completed',
+        started_at: '2026-12-03T00:00:00Z',
+        ended_at: '2026-12-03T01:00:00Z',
+        session_ids: ['senpi:s2'],
+      },
+    },
+    active_plan: '.omo/plans/gamma.md',
+    plan_name: 'gamma',
+    status: 'active',
+    started_at: '2026-12-03T00:00:00Z',
+    session_ids: ['senpi:s1'],
+  }, null, 2))
+  await assert.rejects(work.cli(workflow, 'start', 'upstream-old', 'delta', '--sync-boulder'), /already belongs to plan gamma/)
+  await assert.rejects(work.cli(workflow, 'start', 'upstream-done', 'gamma', '--sync-boulder'), /already completed/)
+  const intact = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.equal(intact.works['upstream-old'].plan_name, 'gamma')
+  assert.equal(intact.works['upstream-old'].active_plan, '.omo/plans/gamma.md')
+  assert.equal(intact.works['upstream-done'].status, 'completed')
+  assert.equal(intact.works['upstream-done'].ended_at, '2026-12-03T01:00:00Z')
+  assert.deepEqual((await work.json(workflow, 'active')).runs, [])
+
+  // Symlinked .omo/boulder.json must be refused cleanly without creating an orphan run.
   const external = await workspace(t)
   const outside = join(external.cwd, 'escape.json')
   await writeFile(outside, '{}')
   await rm(boulderPath)
   await symlink(outside, boulderPath)
   await assert.rejects(work.cli(workflow, 'start', 'gamma-2', 'gamma', '--sync-boulder'), /symlinked Boulder/)
+  assert.deepEqual((await work.json(workflow, 'active')).runs, [])
 })
 
 test('import-boulder rejects incompatible existing runs before modifying Boulder state', async t => {
@@ -399,6 +450,16 @@ test('import-boulder rejects incompatible existing runs before modifying Boulder
   await assert.rejects(work.cli(workflow, 'import-boulder', 'alpha-other', 'bound-run'), /different Boulder binding/)
   assert.equal(JSON.parse(await readFile(boulderPath, 'utf8')).works['alpha-other'].status, 'paused')
   await assert.rejects(work.cli(workflow, 'start', 'bound-run', 'alpha', '--sync-boulder'), /different Boulder binding/)
+
+  // Completing bound-run and re-importing into the same completed run id must fail without mutating Boulder state.
+  await work.cli(workflow, 'begin', 'bound-run', '1')
+  await work.cli(workflow, 'done', 'bound-run', '1', 'Completed bound-run')
+  await work.cli(workflow, 'finish', 'bound-run')
+  const pausedAgain = JSON.parse(await readFile(boulderPath, 'utf8'))
+  pausedAgain.works['alpha-work'].status = 'paused'
+  await writeFile(boulderPath, JSON.stringify(pausedAgain, null, 2))
+  await assert.rejects(work.cli(workflow, 'import-boulder', 'alpha-work', 'bound-run'), /already completed/)
+  assert.equal(JSON.parse(await readFile(boulderPath, 'utf8')).works['alpha-work'].status, 'paused')
 })
 
 test('concurrent Boulder synchronizations preserve every work without lost updates and recover stale locks', async t => {

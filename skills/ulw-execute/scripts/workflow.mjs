@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { isAbsolute } from 'node:path'
-import { readActiveBoulderWorks, sanitizeRunIdFromWorkId, syncBoulderWork } from './boulder.mjs'
-import { identifier, list, open, required } from './journal.mjs'
+import { assertBoulderWorkCompatible, readActiveBoulderWorks, sanitizeRunIdFromWorkId, syncBoulderWork } from './boulder.mjs'
+import { identifier, list, open, removeUnstartedRun, required } from './journal.mjs'
 import { options, completionPolicy, isFinal, lanes, qaReceipt } from './delivery.mjs'
 import { extendsPlan, readPlan, storedPlan } from './plan.mjs'
 
@@ -107,8 +107,17 @@ function importBoulder(workIdArg, runIdArg) {
   if (JSON.stringify(journal.header.policy ?? options()) !== JSON.stringify(policy)) {
     throw new Error('Run already has a different profile or delivery scope.')
   }
-  syncBoulderWork(process.cwd(), { workId: work.workId, planSlug: work.planSlug, status: 'active', worktreePath: policy.existingWorktree })
-  return summary(state(journal.header, journal.read()))
+  const runState = state(journal.header, journal.read())
+  if (runState.status === 'completed') {
+    throw new Error('Run id is already completed; choose a fresh run id.')
+  }
+  try {
+    syncBoulderWork(process.cwd(), { workId: work.workId, planSlug: work.planSlug, status: 'active', worktreePath: policy.existingWorktree, allowCompleted: false })
+  } catch (error) {
+    if (journal.created) removeUnstartedRun(runId)
+    throw error
+  }
+  return summary(runState)
 }
 
 function main([command, runId, taskId, ...tail]) {
@@ -141,6 +150,9 @@ function main([command, runId, taskId, ...tail]) {
     const policy = options(tail)
     const planSlug = identifier(taskId)
     const plan = readPlan(planSlug)
+    if (policy.syncBoulder && !list('runs').includes(runId)) {
+      assertBoulderWorkCompatible(process.cwd(), runId, planSlug, { allowCompleted: false })
+    }
     const header = {
       schema: 1, id: runId, planSlug, plan, policy,
       ...(policy.syncBoulder ? { boulderWorkId: runId } : {}),
@@ -152,10 +164,22 @@ function main([command, runId, taskId, ...tail]) {
     if (policy.syncBoulder && journal.header.boulderWorkId !== runId) {
       throw new Error('Run id already exists with a different Boulder binding (' + (journal.header.boulderWorkId ?? 'none') + ').')
     }
-    if (journal.header.boulderWorkId) {
-      syncBoulderWork(process.cwd(), { workId: journal.header.boulderWorkId, planSlug, status: 'active', worktreePath: policy.existingWorktree })
+    const runState = state(journal.header, journal.read())
+    if (journal.header.boulderWorkId && runState.status !== 'completed') {
+      try {
+        syncBoulderWork(process.cwd(), {
+          workId: journal.header.boulderWorkId,
+          planSlug,
+          status: 'active',
+          worktreePath: runState.policy?.existingWorktree ?? null,
+          allowCompleted: false,
+        })
+      } catch (error) {
+        if (journal.created) removeUnstartedRun(runId)
+        throw error
+      }
     }
-    return summary(state(journal.header, journal.read()))
+    return summary(runState)
   }
   const journal = open('runs', runId)
   if (command === 'status' && !taskId) return summary(state(journal.header, journal.read()))

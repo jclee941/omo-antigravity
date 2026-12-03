@@ -72,14 +72,15 @@ function assertRegularOrMissing(path, expectedType) {
   return stat
 }
 
+function slugFromText(raw) {
+  if (typeof raw !== 'string') return null
+  const slug = raw.trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9-]{0,79}$/.test(slug) ? slug : null
+}
+
 export function planSlugFromBoulder(entry) {
-  const candidates = [entry?.plan_name, typeof entry?.active_plan === 'string' ? basename(entry.active_plan, '.md') : '']
-  for (const raw of candidates) {
-    if (typeof raw !== 'string') continue
-    const slug = raw.trim().toLowerCase()
-    if (/^[a-z0-9][a-z0-9-]{0,79}$/.test(slug)) return slug
-  }
-  return null
+  return slugFromText(entry?.plan_name)
+    ?? slugFromText(typeof entry?.active_plan === 'string' ? basename(entry.active_plan, '.md') : '')
 }
 
 export function sanitizeRunIdFromWorkId(workId) {
@@ -162,7 +163,69 @@ function selectMirrorKey(works, preferredId) {
   return preferredId && works[preferredId] ? preferredId : entries[0]?.[0] ?? null
 }
 
-export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = null, sessionId = null }) {
+function findWorkKey(works, workId) {
+  if (Object.hasOwn(works, workId)) return workId
+  for (const [key, entry] of Object.entries(works)) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.work_id === 'string' && entry.work_id.trim() === workId) {
+      return key
+    }
+  }
+  return null
+}
+
+function hasLegacyWork(existing) {
+  return Boolean(
+    planSlugFromBoulder(existing)
+    || (typeof existing.active_work_id === 'string' && existing.active_work_id.trim())
+    || (typeof existing.active_plan === 'string' && existing.active_plan.trim())
+    || (typeof existing.plan_name === 'string' && existing.plan_name.trim()),
+  )
+}
+
+function assertCompatibleEntry(workId, entry, planSlug, { allowCompleted = true } = {}) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return
+  const nameSlug = slugFromText(entry.plan_name)
+  const activePlanSlug = slugFromText(typeof entry.active_plan === 'string' ? basename(entry.active_plan, '.md') : '')
+  if (nameSlug && nameSlug !== planSlug) {
+    throw new Error('Boulder work ' + workId + ' already belongs to plan ' + nameSlug)
+  }
+  if (activePlanSlug && activePlanSlug !== planSlug) {
+    throw new Error('Boulder work ' + workId + ' already belongs to plan ' + activePlanSlug)
+  }
+  if (!nameSlug && !activePlanSlug) {
+    const rawPlan = (typeof entry.active_plan === 'string' && entry.active_plan.trim())
+      || (typeof entry.plan_name === 'string' && entry.plan_name.trim())
+    if (rawPlan) {
+      throw new Error('Boulder work ' + workId + ' already exists for an incompatible plan: ' + rawPlan)
+    }
+  }
+  if (!allowCompleted && entry.status === 'completed') {
+    throw new Error('Boulder work ' + workId + ' is already completed; choose a fresh run id.')
+  }
+}
+
+export function assertBoulderWorkCompatible(cwd, workId, planSlug, { allowCompleted = true } = {}) {
+  const omoDir = join(cwd, '.omo')
+  if (!assertRegularOrMissing(omoDir, 'dir')) return
+  const filePath = join(omoDir, 'boulder.json')
+  if (!assertRegularOrMissing(filePath, 'file')) return
+  const existing = readRawBoulder(cwd)
+  if (!existing) return
+  let prior = null
+  if (existing.works && typeof existing.works === 'object' && !Array.isArray(existing.works)) {
+    const key = findWorkKey(existing.works, workId)
+    prior = key ? existing.works[key] : null
+  } else if (hasLegacyWork(existing)) {
+    const legacySlug = planSlugFromBoulder(existing)
+    const legacyId = typeof existing.active_work_id === 'string' && existing.active_work_id.trim()
+      ? existing.active_work_id.trim()
+      : (legacySlug ?? 'legacy')
+    if (legacyId === workId) prior = existing
+  }
+  assertCompatibleEntry(workId, prior, planSlug, { allowCompleted })
+}
+
+export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = null, sessionId = null, allowCompleted = status === 'completed' }) {
   const omoDir = join(cwd, '.omo')
   if (!assertRegularOrMissing(omoDir, 'dir')) mkdirSync(omoDir)
   const filePath = join(omoDir, 'boulder.json')
@@ -179,15 +242,22 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
       for (const [key, value] of Object.entries(existing.works)) {
         if (value && typeof value === 'object' && !Array.isArray(value)) works[key] = { ...value }
       }
-    } else if (planSlugFromBoulder(existing)) {
+    } else if (hasLegacyWork(existing)) {
       const legacySlug = planSlugFromBoulder(existing)
-      const legacyId = typeof existing.active_work_id === 'string' && existing.active_work_id.trim() ? existing.active_work_id.trim() : legacySlug
+      const legacyId = typeof existing.active_work_id === 'string' && existing.active_work_id.trim()
+        ? existing.active_work_id.trim()
+        : (legacySlug ?? 'legacy')
       works[legacyId] = {
         work_id: legacyId,
-        active_plan: existing.active_plan ?? '.omo/plans/' + legacySlug + '.md',
-        plan_name: existing.plan_name ?? legacySlug,
+        ...(typeof existing.active_plan === 'string' && existing.active_plan.trim()
+          ? { active_plan: existing.active_plan }
+          : (legacySlug ? { active_plan: '.omo/plans/' + legacySlug + '.md' } : {})),
+        ...(typeof existing.plan_name === 'string' && existing.plan_name.trim()
+          ? { plan_name: existing.plan_name }
+          : (legacySlug ? { plan_name: legacySlug } : {})),
         status: existing.status ?? 'active',
         started_at: existing.started_at ?? now,
+        ...(typeof existing.ended_at === 'string' ? { ended_at: existing.ended_at } : {}),
         updated_at: existing.updated_at ?? now,
         session_ids: Array.isArray(existing.session_ids) ? [...existing.session_ids] : [],
         session_origins: existing.session_origins && typeof existing.session_origins === 'object' ? { ...existing.session_origins } : {},
@@ -196,7 +266,10 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
       }
     }
 
-    const prior = works[workId] ?? {}
+    const existingKey = findWorkKey(works, workId)
+    const existingWork = existingKey ? works[existingKey] : null
+    assertCompatibleEntry(workId, existingWork, planSlug, { allowCompleted })
+    const prior = existingWork ?? {}
     const priorSessions = Array.isArray(prior.session_ids) ? [...prior.session_ids] : []
     const priorOrigins = prior.session_origins && typeof prior.session_origins === 'object' ? { ...prior.session_origins } : {}
     const taggedSession = sessionId ? (sessionId.includes(':') ? sessionId : 'agy:' + sessionId) : null
@@ -222,15 +295,19 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
     }
     if (worktreePath) updated.worktree_path = worktreePath
     if (status === 'completed') {
-      updated.ended_at = now
+      updated.ended_at = prior.status === 'completed' && typeof prior.ended_at === 'string' ? prior.ended_at : now
       delete updated.stale_since
     } else if (status === 'active') {
       delete updated.ended_at
       delete updated.stale_since
     }
-    works[workId] = updated
+    const targetKey = existingKey ?? workId
+    works[targetKey] = updated
 
-    const mirrorId = selectMirrorKey(works, status === 'active' ? workId : (typeof existing.active_work_id === 'string' ? existing.active_work_id : workId))
+    const preferredId = status === 'active'
+      ? targetKey
+      : (typeof existing.active_work_id === 'string' ? (findWorkKey(works, existing.active_work_id) ?? targetKey) : targetKey)
+    const mirrorId = selectMirrorKey(works, preferredId)
     const mirror = works[mirrorId] ?? updated
     const nextState = {
       schema_version: 2,

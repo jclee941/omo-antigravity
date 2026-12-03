@@ -60,11 +60,12 @@ export function open(kind, id, initial) {
   if (teamDir && !directory(teamDir, Boolean(initial))) throw new Error('Unknown team: ' + id)
   const path = teamDir ? join(teamDir, 'team.json') : join(folder, id + '.json')
   const events = teamDir ? join(teamDir, 'events') : join(folder, id + '.events')
-  if (initial) publish(path, initial)
+  const created = initial ? publish(path, initial) : false
   const header = JSON.parse(readText(path))
   if (header.schema !== 1 || header.id !== id) throw new Error('Unrecognized journal header: ' + path)
   return {
     header,
+    created,
     read() {
       if (!directory(events, false)) return []
       return readdirSync(events).filter(name => /^\d{10}\.json$/.test(name)).sort()
@@ -86,6 +87,14 @@ export function open(kind, id, initial) {
       throw new Error('Other writers are active. Retry this command.')
     },
   }
+}
+
+export function removeUnstartedRun(id) {
+  const folder = workspaceDir('runs')
+  if (!folder) return
+  identifier(id)
+  if (lstatSync(join(folder, id + '.events'), { throwIfNoEntry: false })) return
+  try { unlinkSync(join(folder, id + '.json')) } catch (error) { if (error.code !== 'ENOENT') throw error }
 }
 
 export function removeArchivedTeam(id) {
