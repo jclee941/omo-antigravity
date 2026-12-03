@@ -70,6 +70,16 @@ function summary(run) {
   return { ...rest, planDigest: plan.digest, events: events.map(({ plan: syncedPlan, ...e }) => syncedPlan ? { ...e, planDigest: syncedPlan.digest } : e) }
 }
 
+function isRunBlocked(run) {
+  let remaining = run.tasks.filter(task => task.status !== 'done')
+  if (!remaining.some(task => task.status === 'blocked')) return false
+  if (run.policy.profile === 'light') {
+    const implementation = remaining.filter(task => !isFinal(run.plan, task))
+    if (implementation.length) remaining = implementation
+  }
+  return remaining.every(task => task.status === 'blocked')
+}
+
 function resume(id) {
   const ids = id ? [identifier(id)] : list('runs')
   const runs = ids.map(key => {
@@ -133,9 +143,7 @@ function main([command, runId, taskId, ...tail]) {
         const journal = open('runs', id)
         const run = state(journal.header, journal.read())
         if (run.status === 'completed') continue
-        const remaining = run.tasks.filter(task => task.status !== 'done')
-        const blocked = remaining.length > 0 && remaining.every(task => task.status === 'blocked')
-        runs.push({ runId: id, status: blocked ? 'blocked' : 'actionable', ...(run.boulderWorkId ? { boulderWorkId: run.boulderWorkId } : {}) })
+        runs.push({ runId: id, status: isRunBlocked(run) ? 'blocked' : 'actionable', ...(run.boulderWorkId ? { boulderWorkId: run.boulderWorkId } : {}) })
       } catch (error) {
         errors.push({ runId: id, message: error.message })
       }

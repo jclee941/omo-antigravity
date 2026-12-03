@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +17,7 @@ function fixture(t) {
   mkdirSync(join(cwd,'.omo','rules'),{recursive:true});
   function invoke(hookEventName,fields={},env={}) {
     const call=spawnSync(process.execPath,[fileURLToPath(new URL('./lifecycle.mjs',import.meta.url))],{
-      cwd:dir, input:JSON.stringify({cwd,conversationId:'one',hookEventName,...fields}), encoding:'utf8',
+      cwd:dir, maxBuffer:8*1024*1024, input:JSON.stringify({cwd,conversationId:'one',hookEventName,...fields}), encoding:'utf8',
       env:{...process.env,HOME:dir,PLUGIN_DATA:data,...env}
     });
     assert.equal(call.status,0,call.stderr);
@@ -74,14 +76,16 @@ test('large nested guides reach the model in ancestor order without dropping lat
   const {cwd,invoke}=fixture(t);
   const target=join(cwd,'src','feature','lib','main.ts');
   mkdirSync(join(cwd,'src','feature','lib'),{recursive:true});
-  const guides=['A'.repeat(9000)+' outer', 'B'.repeat(9000)+' middle', 'inner'];
+  const guides=['A'.repeat(17600)+' outer', '한글🌙'.repeat(18500)+' middle', 'inner'];
   for (const [i,folder] of ['src','src/feature','src/feature/lib'].entries()) {
     writeFileSync(join(cwd,folder,'AGENTS.md'), guides[i]);
   }
   writeFileSync(target,'let x=1;');
   const read={toolCall:{id:'read',name:'read_file',args:{Path:target}}};
   invoke('PostToolUse',read);
-  const delivered=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage).join('\n');
+  const steps=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage);
+  assert.ok(steps.every(message=>message.isWellFormed()));
+  const delivered=steps.join('');
   let offset=0;
   for (const guide of guides) {
     const position=delivered.indexOf(guide,offset);
@@ -89,6 +93,96 @@ test('large nested guides reach the model in ancestor order without dropping lat
     offset=position+guide.length;
   }
   invoke('PostToolUse',read);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+});
+
+test('restoring an earlier guide delivers it again and subsequent unchanged reads stay quiet',t=>{
+  const {cwd,invoke}=fixture(t);
+  mkdirSync(join(cwd,'src'));
+  const guide=join(cwd,'src/AGENTS.md');
+  const read={toolCall:{name:'read_file',args:{Path:join(cwd,'src/code.ts')}}};
+  for (const revision of ['first approval','second approval','first approval']) {
+    writeFileSync(guide,revision);
+    invoke('PostToolUse',read);
+    const delivered=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage);
+    assert.equal(delivered.filter(message=>message.includes(revision)).length,1);
+    invoke('PostToolUse',read);
+    assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+  }
+});
+
+test('an interrupted stdout transfer replays complete guide and ordinary feedback on the next drain', {timeout:15000}, async t => {
+  const {cwd,data,invoke}=fixture(t);
+  const guide='🌙'.repeat(600000);
+  mkdirSync(join(cwd,'src'));
+  writeFileSync(join(cwd,'src/AGENTS.md'),guide);
+  const read={toolCall:{name:'read_file',args:{Path:'src/main.ts'}}};
+  invoke('PostToolUse',read);
+  const queue=join(data,'feedback',createHash('sha256').update('one').digest('hex'));
+  writeFileSync(join(queue,'0.txt'),'ordinary pending');
+  const hook=fileURLToPath(new URL('./lifecycle.mjs',import.meta.url));
+  const child=spawn(process.execPath,[hook],{env:{...process.env,PLUGIN_DATA:data}});
+  t.after(()=>child.kill('SIGKILL'));
+  const exited=once(child,'exit');
+  const readable=once(child.stdout,'readable');
+  child.stdin.end(JSON.stringify({hookEventName:'PreInvocation',cwd,conversationId:'one'}));
+  await readable;
+  assert.ok(child.stdout.read(1),'first byte of the reply reached the pipe');
+  if (process.platform === 'linux') {
+    const owner=JSON.parse(readFileSync(join(queue,'.drain-owner'),'utf8'));
+    assert.equal(owner.pid,child.pid);
+    assert.match(owner.identity,/^[0-9a-f-]{36}\/\d+$/);
+  }
+  assert.equal(existsSync(join(queue,'guide-versions.json')),false,'a partial pipe write must leave the guide uncheckpointed');
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[],'a competing drain must leave live work alone');
+  child.kill('SIGKILL');
+  assert.equal((await exited)[1],'SIGKILL');
+
+  const replay=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage);
+  assert.ok(replay.includes('ordinary pending'));
+  assert.ok(replay.join('').includes(guide),'the full guide survives a partial stdout transfer');
+  invoke('PostToolUse',read);
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
+});
+
+test('a reused Linux PID releases pending feedback without waiting for the unrelated process to exit', {
+  skip: process.platform !== 'linux',
+}, t=>{
+  const {data,invoke}=fixture(t);
+  const queue=join(data,'feedback',createHash('sha256').update('one').digest('hex'));
+  mkdirSync(queue,{recursive:true});
+  writeFileSync(join(queue,'pending.txt'),'feedback from the previous process');
+  const owner=join(queue,'.drain-owner');
+  writeFileSync(owner,String(process.pid));
+  assert.deepEqual(invoke('PreInvocation').injectSteps,[],'respect a live PID-only owner');
+  const bootId=readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim();
+  const stat=readFileSync('/proc/self/stat','utf8');
+  const startTicks=BigInt(stat.slice(stat.lastIndexOf(')')+2).split(' ')[19]);
+  writeFileSync(owner,JSON.stringify({pid:process.pid,identity:bootId+'/'+(startTicks-1n)}));
+  const replay=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage);
+  assert.deepEqual(replay,['feedback from the previous process']);
+});
+
+test('dead legacy claims replay even when the old hook already saved the guide digest',t=>{
+  const {cwd,data,invoke}=fixture(t);
+  mkdirSync(join(cwd,'src'));
+  writeFileSync(join(cwd,'src/AGENTS.md'),'pending legacy instructions');
+  const read={toolCall:{name:'read_file',args:{Path:'src/main.ts'}}};
+  invoke('PostToolUse',read);
+  invoke('PreInvocation');
+  invoke('PostToolUse',read);
+  const queue=join(data,'feedback',createHash('sha256').update('one').digest('hex'));
+  const claim=join(queue,readdirSync(queue).find(name=>name.endsWith('.guides')));
+  const dead=spawnSync(process.execPath,['-e','']).pid;
+  renameSync(claim,claim+'.'+dead);
+  const live=join(queue,'1.txt.'+process.pid);
+  writeFileSync(live,'live feedback');
+  writeFileSync(join(queue,'0.txt.'+dead),'legacy feedback');
+  const replay=invoke('PreInvocation').injectSteps.map(step=>step.systemMessage.systemMessage);
+  assert.ok(replay.includes('legacy feedback'));
+  assert.ok(replay.join('').includes('pending legacy instructions'));
+  assert.equal(replay.includes('live feedback'),false);
+  assert.equal(readFileSync(live,'utf8'),'live feedback');
   assert.deepEqual(invoke('PreInvocation').injectSteps,[]);
 });
 

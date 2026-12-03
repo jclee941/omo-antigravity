@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { dirname, join, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isTelemetryEnabled, loadOmoConfig } from '../runtime/omo-config.mjs';
-import { readActiveBoulderWorks } from '../skills/ulw-execute/scripts/boulder.mjs';
+import { readActiveBoulderWorks, withStateFileLock } from '../skills/ulw-execute/scripts/boulder.mjs';
 
 const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
 
@@ -39,18 +39,96 @@ function queueNotes(directory, ...messages) {
   }
 }
 
-function drainNotes(directory) {
-  if (!existsSync(directory)) return [];
-  const notes = [];
-  for (const name of readdirSync(directory).filter(n => n.endsWith('.txt')).sort().slice(0, 6)) {
-    const source = join(directory, name);
-    const claim = source + '.' + process.pid;
-    try { renameSync(source, claim); }
-    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-    try { notes.push(readFileSync(claim, 'utf8')); }
-    finally { unlinkSync(claim); }
+function linuxProcessIdentity(pid) {
+  if (process.platform !== 'linux') return null;
+  try {
+    const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
+    // Field 22 is measured from boot. The parenthesized process name can contain spaces and ')'.
+    const startTicks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    return boot + '/' + startTicks;
+  } catch (error) {
+    if (['ENOENT','ESRCH','EACCES','EPERM','ENOTDIR'].includes(error.code)) return null;
+    throw error;
   }
-  return notes;
+}
+
+function liveOwner(pid, identity) {
+  if (pid === process.pid) return false;
+  try { process.kill(pid, 0); }
+  catch (error) {
+    if (error.code === 'ESRCH') return false;
+    if (error.code !== 'EPERM') throw error;
+  }
+  const current = identity && linuxProcessIdentity(pid);
+  return !current || identity === current;
+}
+
+async function drainNotes(directory) {
+  const empty = {injectSteps:[]};
+  if (!existsSync(directory)) return empty;
+  const owner = join(directory, '.drain-owner');
+  const lock = join(directory, '.instructions.lock');
+  const acquired = withStateFileLock(lock, () => {
+    if (existsSync(owner)) {
+      const record = JSON.parse(readFileSync(owner, 'utf8'));
+      const pid = typeof record === 'number' ? record : record.pid;
+      if (liveOwner(pid, record.identity)) return false;
+    }
+    const record = {pid:process.pid, identity:linuxProcessIdentity(process.pid)};
+    writeFileSync(owner + '.tmp', JSON.stringify(record), {mode:0o600});
+    renameSync(owner + '.tmp', owner);
+    return true;
+  });
+  if (!acquired) return empty;
+  try {
+    const notes = [];
+    const delivered = [];
+    const initial = readVersions(directory);
+    let versions = initial;
+    const recoveredGuides = new Set();
+    let ordinary = 0;
+    for (const name of readdirSync(directory).sort()) {
+      // Older hooks could die after renaming a note and checkpointing its guide.
+      const entry = /\.(guides|txt)(?:\.(\d+))?$/.exec(name);
+      if (!entry || (entry[2] && liveOwner(Number(entry[2])))) continue;
+      const file = join(directory, name);
+      if (entry[1] === 'txt' && ordinary >= 6) continue;
+      try {
+        const content = readFileSync(file, 'utf8');
+        if (entry[1] === 'guides') {
+          const {paths, prefix} = JSON.parse(content);
+          const refreshed = {...versions};
+          if (entry[2]) {
+            for (const path of paths) if (!recoveredGuides.has(path)) delete refreshed[path];
+          }
+          const parts = instructionParts(paths, prefix, refreshed);
+          if (entry[2]) for (const path of paths) recoveredGuides.add(path);
+          versions = refreshed;
+          for (const part of parts) notes.push(part);
+        } else {
+          notes.push(content);
+          ordinary++;
+        }
+        delivered.push(file);
+      } catch (error) { console.error('OmO feedback:', error.message); }
+    }
+    await writeReply({injectSteps:notes.map(text => ({systemMessage:{systemMessage:text}}))});
+    const changedPaths = Object.keys({...initial, ...versions}).filter(path => initial[path] !== versions[path]);
+    if (changedPaths.length) {
+      withStateFileLock(lock, () => {
+        const current = readVersions(directory);
+        for (const path of changedPaths) {
+          if (Object.hasOwn(versions, path)) current[path] = versions[path];
+          else delete current[path];
+        }
+        saveVersions(directory, current);
+      });
+    }
+    for (const file of delivered) unlinkSync(file);
+  } finally {
+    withStateFileLock(lock, () => unlinkSync(owner));
+  }
 }
 
 const IDLE_STATE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -136,23 +214,49 @@ async function diagnostics(event, file, data, signal) {
 
 const MAX_INSTRUCTION_CHARS = 12000;
 
-// Marks content as delivered to this conversation. A second claim for the same content fails.
-function claim(directory, key) {
-  mkdirSync(directory, {recursive:true, mode:0o700});
-  try {
-    writeFileSync(join(directory, 'seen-' + createHash('sha256').update(key).digest('hex')), '', {flag:'wx', mode:0o600});
-    return true;
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
+function readVersions(directory) {
+  const path = join(directory, 'guide-versions.json');
+  return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
 }
 
-function instructions(directory, paths) {
-  return paths.flatMap(path => {
-    if (!statSync(path, {throwIfNoEntry:false})?.isFile()) return [];
-    const text = readFileSync(path, 'utf8').trim();
-    return text && claim(directory, path + '\0' + text) ? ['Instructions from: ' + path + '\n\n' + text.slice(0, MAX_INSTRUCTION_CHARS)] : [];
+function saveVersions(directory, versions) {
+  const path = join(directory, 'guide-versions.json');
+  writeFileSync(path + '.tmp', JSON.stringify(versions), {mode:0o600});
+  renameSync(path + '.tmp', path);
+}
+
+function instructionParts(paths, prefix, versions) {
+  const parts = [];
+  for (const path of paths) {
+    if (!statSync(path, {throwIfNoEntry:false})?.isFile()) {
+      delete versions[path];
+      continue;
+    }
+    const text = readFileSync(path, 'utf8');
+    const digest = createHash('sha256').update(text).digest('hex');
+    if (versions[path] === digest) continue;
+    versions[path] = digest;
+    if (!text.trim()) continue;
+    const message = prefix + 'Instructions from: ' + path + '\n\n' + text;
+    for (let start = 0; start < message.length;) {
+      let end = Math.min(start + MAX_INSTRUCTION_CHARS, message.length);
+      if (end < message.length && /[\uD800-\uDBFF]/u.test(message[end - 1])) end--;
+      parts.push(message.slice(start, end));
+      start = end;
+    }
+  }
+  return parts;
+}
+
+function instructions(directory, paths, prefix) {
+  if (!paths.length) return [];
+  mkdirSync(directory, {recursive:true, mode:0o700});
+  return withStateFileLock(join(directory, '.instructions.lock'), () => {
+    const versions = readVersions(directory);
+    const before = JSON.stringify(versions);
+    const parts = instructionParts(paths, prefix, versions);
+    if (before !== JSON.stringify(versions)) saveVersions(directory, versions);
+    return parts;
   });
 }
 
@@ -199,8 +303,7 @@ async function handle(event, data) {
         mkdirSync(data,{recursive:true,mode:0o700});
         appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
       }
-      const unloaded = instructions(directory, unloadedRootInstructions(cwd));
-      const messages = [runRules('SessionStart', input), ...unloaded.map(guide => '## Project Instructions\n\n' + guide)];
+      const messages = [runRules('SessionStart', input), ...instructions(directory, unloadedRootInstructions(cwd), '## Project Instructions\n\n')];
       if (!lead) messages.push('Return your completed findings and artifact paths in your final response. Antigravity delivers that response to the calling agent when you go idle. For an intermediate update with send_message, copy the full sender ID from the host message that assigned your task.');
       if (lead && process.env.OMO_AGY_UPDATE_CHECKOUT) {
         const {checkForUpdate} = await import('../skills/doctor/scripts/update-notice.mjs');
@@ -227,8 +330,14 @@ async function handle(event, data) {
         if (remaining <= 0) break;
         const toolUse = (event.toolCall.id ?? String(event.stepIdx)) + (index ? ':' + index : '');
         queueNotes(directory,runRules('PostToolUse',{...input, tool_name:file.name, tool_use_id:toolUse, tool_input:{path:file.path}}, Math.min(3000, remaining)));
-        const guides = instructions(directory, nestedGuides(cwd, file.path));
-        queueNotes(directory, ...guides.map(guide => 'Additional project instructions matched for ' + relative(cwd, resolve(cwd, file.path)) + ':\n\n' + guide));
+        const paths = nestedGuides(cwd, file.path);
+        if (paths.length) {
+          mkdirSync(directory, {recursive:true, mode:0o700});
+          const entry = join(directory, Date.now() + '-' + randomUUID());
+          const prefix = 'Additional project instructions matched for ' + relative(cwd, resolve(cwd, file.path)) + ':\n\n';
+          writeFileSync(entry + '.tmp', JSON.stringify({paths, prefix}), {mode:0o600});
+          renameSync(entry + '.tmp', entry + '.guides');
+        }
         queueNotes(directory,commentFeedback(input,file));
         if (file.name !== 'read') edited.push(file);
       }
@@ -241,7 +350,7 @@ async function handle(event, data) {
       return {};
     }
     case 'PreInvocation':
-      return {injectSteps:drainNotes(directory).map(text => ({systemMessage: {systemMessage: text}}))};
+      return drainNotes(directory);
     case 'Stop': {
       if (!event.fullyIdle || event.continuationActive || event.executionNum > 0 || event.terminationReason !== 'NO_TOOL_CALL') return {};
       const requested = /^\s*(?:\/omo:|\/)?(?:ulw-loop|ulw-execute)\s+(?:resume\s+)?([a-z0-9][a-z0-9_-]*)(?=\s|$)/i.exec(event.lastUserInput ?? '');
@@ -255,9 +364,17 @@ async function handle(event, data) {
   }
 }
 
+let replyStarted = false;
+function writeReply(reply) {
+  const json = JSON.stringify(reply) + '\n';
+  replyStarted = true;
+  return new Promise((resolve, reject) => process.stdout.write(json, error => error ? reject(error) : resolve()));
+}
+
 try {
-  console.log(JSON.stringify(await handle(JSON.parse(readFileSync(0,'utf8')),process.env.PLUGIN_DATA)));
+  const result = await handle(JSON.parse(readFileSync(0,'utf8')),process.env.PLUGIN_DATA);
+  if (!replyStarted) await writeReply(result);
 } catch (error) {
   console.error('OmO lifecycle:',error.message);
-  console.log('{}');
+  if (!replyStarted) await writeReply({});
 }

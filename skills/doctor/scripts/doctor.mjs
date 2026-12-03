@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, readdirSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 if (args.length && (args.length !== 2 || args[0] !== '--source' || !args[1])) {
@@ -104,7 +105,6 @@ for (const [capability, names] of [
   ['checkout updates', ['git']],
   ['public source retrieval', ['curl']],
   ['JSON receipts and shell checks', ['jq']],
-  ['structural search', ['ast-grep']],
   ['comment diagnostics', ['comment-checker']],
   ['Python helpers', ['python3']],
   ['isolated data query runner', ['uv']],
@@ -114,6 +114,14 @@ for (const [capability, names] of [
 ]) {
   const path = executable(names);
   record(capability, path ? 'PASS' : 'WARN', path ?? `Missing executable: ${names.filter(Boolean).join(' or ')}`);
+}
+const searchHelper = fileURLToPath(new URL('../../ast-grep/scripts/ast_grep_helper.py', import.meta.url));
+const searchProbe = spawnSync('python3', [searchHelper, 'doctor'], { encoding: 'utf8', timeout: 15_000 });
+const binaryPath = /^ast-grep binary: (.+)$/m.exec(searchProbe.stdout ?? '')?.[1];
+if (searchProbe.status === 0 && binaryPath) {
+  record('structural search', 'PASS', binaryPath);
+} else {
+  record('structural search', 'WARN', searchProbe.error?.message || searchProbe.stdout?.trim() || searchProbe.stderr?.trim() || 'ast-grep helper returned no diagnostic');
 }
 const status = ['FAIL', 'WARN'].find(level => checks.some(row => row.status === level)) ?? 'PASS';
 console.log(JSON.stringify({ status, checks }, null, 2));

@@ -22,8 +22,8 @@ Missing or malformed transcript data permits an otherwise eligible request to pr
 - `PostToolUse` returns `{}`. Successful file reads and edits queue matched rules and nested guides. For each file, queue ancestor guides from outermost to innermost.
 - Direct writes and edits (including `edit_file` `Edits` arrays sent as `MultiEdit`) also run the comment checker. LSP rename receipts can identify up to five distinct absolute file paths. Format and rename can fall back to the argument path when the host omits the result.
 - Diagnostics run concurrently for edited files with a shared timeout of up to six seconds within the 10.5-second batch budget. The host timeout is twelve seconds.
-- `PreInvocation` drains up to six pending notes for that conversation. Scope notes under `PLUGIN_DATA/feedback/<sha256(conversationId)>`. Publish and claim each note by atomic rename.
-- Claim each guide by path and content so repeat reads stay quiet and revised instructions can be delivered.
+- `PreInvocation` drains every queued guide reference and up to six ordinary feedback notes for that conversation. Scope notes under `PLUGIN_DATA/feedback/<sha256(conversationId)>`. Publish entries by atomic rename. One drain per conversation owns the stdout transfer. Keep its entries pending until the complete reply has been written to stdout, then save guide versions and remove those entries. Linux owners record the boot ID and process start time to detect PID reuse. A later invocation can take over a dead drainer and recover legacy PID-suffixed claims. Where process identity is unavailable or the claim contains only a PID, an existing process with that PID retains ownership.
+- Read each guide at delivery time. Send its complete text in ordered chunks and compare its digest to the last version delivered at that path in this conversation. A return to an earlier version must be emitted again. The host does not acknowledge consumption. Interruption after a complete write can repeat feedback.
 - `Stop` can continue an explicitly named, actionable `ulw-loop` or `ulw-execute` run on the first fully idle `NO_TOOL_CALL` stop with no active continuation.
 
 ## Regression checks
