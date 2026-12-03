@@ -43,6 +43,21 @@ Antigravity 대화에서 `$`를 입력해 스킬 선택기를 열고 `omo:eval-i
 
 공식 역할 이름과 카테고리 요구 사항은 [업스트림 에이전트](docs/ko/upstream-agents.md)를, 전체 공유 스킬 및 LazyCodex 구성 요소별 지원 현황은 [호환성 및 검증 매트릭스](docs/ko/compatibility.md)를 참고하세요.
 
+## LazyCodex 비교 대조표
+
+[upstream.lock.json](upstream.lock.json)에 고정된 업스트림 LazyCodex(`packages/omo-codex`) 기준 기능 비교입니다:
+
+| 영역 | LazyCodex (`omo-codex`) | OmO for Antigravity (`omo-antigravity`) | 구현 현황 / 비고 |
+| --- | --- | --- | --- |
+| **호스트 및 패키징** | Codex CLI 플러그인 (`lazycodex-ai` / `sisyphuslabs` 마켓플레이스) | Antigravity CLI (`agy`) 및 T3 Code Antigravity 프로바이더 플러그인 | 표준 `agy` 플러그인 설치·권한·UI 그대로 사용 |
+| **스킬** | 29개 (공유 20 + 컴포넌트 9, `lcx-*` 포함) | **35개** (업스트림 28 + 호스트 7) | LazyCodex 29종 전량 대응(`lcx-*` → `doctor`, `report-bug`, `contribute-bug-fix`) + Senpi 6종 추가(`give-me-tips`, `hyperplan`, `mass-ulw`, `omo-relay`, `onboarding`, `visualize`) |
+| **에이전트 및 라우팅** | 번들 역할 TOML 12개 + 관리형 `default.toml`, 역할별 모델·추론 강도·`fast` 티어 지정 | **프로필 20개** (Senpi 공식 7 + 헬퍼 13, `omo-lead` 포함) | 역할 커버리지는 더 넓으며 `agy` 티어(`inherit`, `flash`, `pro`)에 매핑; 정확한 모델/추론 강도 고정 및 Senpi 카테고리 게이트 미지원 |
+| **MCP 서버** | 4개 번들 (`lsp`, `git_bash`, `context7`, `grep_app`) | **동일 4개 번들** (`lsp`, `git_bash`, `context7`, `grep_app`) | MCP roots 기반 경로 해석, 긴 데몬 경로용 POSIX `/tmp` 폴백 소켓, `.omo`/`.codex`/`~/.gemini` LSP 설정 폴백 추가 |
+| **규칙 및 편집 피드백** | `SessionStart`, `UserPromptSubmit`, `PostToolUse` (규칙, `comment-checker`, LSP 진단) | `SessionStart` + `PostToolUse` → `PreInvocation` 큐 드레인 | 규칙 CLI, PID 재사용 안전 드레인 기반 중첩 `AGENTS.md` 전체 청크 전달, `comment-checker`(`MultiEdit` 포함), 편집 및 LSP rename·format 후 자동 진단 지원 |
+| **Ultrawork 및 지속 실행** | `UserPromptSubmit` (`ultrawork`, `ulw-loop` steering) + `Stop` 지속 | `PreInvocation` 키워드 훅 + 유휴 시 1회 `Stop` 자동 지속 | Senpi `classify-input` 번들 + 한/영 질문·취소 필터링 및 `mass-ulw`/`mulw` 별칭 지원; 별도 `ulw-loop` steering 훅은 미제공 |
+| **업스트림 상호운용** | `~/.omo/omo.jsonc`, `.omo`/`.codex` LSP 설정 | `~/.omo/omo.jsonc`·`.omo/omo.jsonc`, `.omo/boulder.json` (`import-boulder`, `--sync-boulder`), `~/.omo/dags`, `.omo`/`.codex` LSP 폴백 | `agy` CLI 세션과 함께 T3 Code Antigravity ACP 세션도 자동 탐색 |
+| **호스트 한계 / 미구현** | `PostCompact` 리셋, `SubagentStop` 검증, `PreToolUse` 스폰/예산 가드, 스레드 제목 정리, 전역 설정 마이그레이션, 자동 업데이트 부트스트랩, PostHog 텔레메트리 | `agy` 미노출 또는 의도적 생략 | 실행 검증은 워크스페이스 원장 + 게이트 리뷰어로 대체; 업데이트는 `scripts/update.sh` / 선택 `OMO_AGY_UPDATE_CHECKOUT`, 지표는 로컬 선택(`OMO_AGY_LOCAL_METRICS=1`); 상주 Senpi Kibitzer·RPC 스케줄러 없음 |
+
 ## 데모 실행
 
 ```sh

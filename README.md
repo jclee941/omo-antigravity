@@ -43,6 +43,21 @@ In an Antigravity conversation, type `$` to open the skill picker, select `omo:e
 
 For the canonical role names and category requirements, see [upstream agents](docs/upstream-agents.md). The full [compatibility and verification matrix](docs/compatibility.md) lists every shared skill and each LazyCodex component group.
 
+## Comparison with LazyCodex
+
+Baseline comparison against upstream LazyCodex (`packages/omo-codex` at the revision in [upstream.lock.json](upstream.lock.json)):
+
+| Area | LazyCodex (`omo-codex`) | OmO for Antigravity (`omo-antigravity`) | Status / notes |
+| --- | --- | --- | --- |
+| **Host & packaging** | Codex CLI plugin (`lazycodex-ai` / `sisyphuslabs` marketplace) | Antigravity CLI (`agy`) & T3 Code Antigravity provider plugin | Uses native `agy` plugin install, permissions and UI |
+| **Skills** | 29 skills (20 shared + 9 component skills including `lcx-*`) | **35 skills** (28 pinned Senpi/shared + 7 host skills) | Covers all 29 LazyCodex equivalents (`lcx-*` → `doctor`, `report-bug`, `contribute-bug-fix`) plus 6 Senpi skills (`give-me-tips`, `hyperplan`, `mass-ulw`, `omo-relay`, `onboarding`, `visualize`) |
+| **Agents & routing** | 12 bundled role TOMLs + managed `default.toml`, per-role model, reasoning effort and `fast` tier | **20 profiles** (7 canonical Senpi roles + 13 helpers including `omo-lead`) | Broader role catalog, mapped to `agy` tiers (`inherit`, `flash`, `pro`); no exact model/reasoning-effort overrides or Senpi category gates |
+| **MCP servers** | 4 bundled (`lsp`, `git_bash`, `context7`, `grep_app`) | **Same 4 bundled** (`lsp`, `git_bash`, `context7`, `grep_app`) | Adds MCP roots resolution, shared POSIX `/tmp` fallback socket for long daemon paths, and `.omo`/`.codex`/`~/.gemini` LSP config fallbacks |
+| **Rules & edit feedback** | `SessionStart`, `UserPromptSubmit`, `PostToolUse` (rules, `comment-checker`, LSP diagnostics) | `SessionStart` + `PostToolUse` → `PreInvocation` queue drain | Supports rules CLI, chunked full-text nested `AGENTS.md` delivery with PID-reuse-safe drain, `comment-checker` (`MultiEdit` included), and post-edit / LSP rename·format diagnostics |
+| **Ultrawork & continuation** | `UserPromptSubmit` (`ultrawork`, `ulw-loop` steering) + `Stop` continuation | `PreInvocation` keyword hook + single-shot idle `Stop` continuation | Bundles Senpi `classify-input` with English/Korean informational & cancellation filtering and `mass-ulw`/`mulw` aliases; no separate `ulw-loop` steering hook |
+| **Upstream interop** | `~/.omo/omo.jsonc`, `.omo`/`.codex` LSP configs | `~/.omo/omo.jsonc` & `.omo/omo.jsonc`, `.omo/boulder.json` (`import-boulder`, `--sync-boulder`), `~/.omo/dags`, `.omo`/`.codex` LSP fallbacks | Also auto-discovers T3 Code Antigravity ACP sessions alongside `agy` CLI stores |
+| **Host-limited / omitted** | `PostCompact` resets, `SubagentStop` verification, `PreToolUse` spawn/budget guards, thread-title hygiene, global config migration, auto-update bootstrap, PostHog telemetry | Not exposed by `agy` or omitted by design | Verification uses workspace ledgers + gate reviewer; updates use `scripts/update.sh` / opt-in `OMO_AGY_UPDATE_CHECKOUT`; metrics are local opt-in (`OMO_AGY_LOCAL_METRICS=1`); no resident Senpi Kibitzer or RPC scheduler |
+
 ## Try the demo
 
 ```sh
