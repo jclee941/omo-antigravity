@@ -796,7 +796,9 @@ function createStandaloneMcpRequestContext(input = {}) {
   const cwd = canonicalCwd(input.cwd ?? env["LSP_TOOLS_MCP_CWD"] ?? process.cwd());
   const home = input.homeDir ?? homedir();
   const projectConfigPaths = translateProjectConfigEnv(env["LSP_TOOLS_MCP_PROJECT_CONFIG"], cwd);
-  const userConfigPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_USER_CONFIG"], home, ".codex/lsp-client.json");
+  const rawUserConfig = env["LSP_TOOLS_MCP_USER_CONFIG"];
+  const primaryUserConfig = translateHomeConfigEnv(rawUserConfig, home, ".codex/lsp-client.json");
+  const userConfigPath = resolveFallbackUserConfig(primaryUserConfig, home, rawUserConfig);
   const installDecisionsPath = translateHomeConfigEnv(env["LSP_TOOLS_MCP_INSTALL_DECISIONS"], home, ".codex/lsp-install-decisions.json");
   return parseLspRequestContext({
     cwd,
@@ -837,12 +839,32 @@ function parseLspRequestContext(value) {
 function translateProjectConfigEnv(value, cwd) {
   if (value === undefined || value.length === 0)
     return [join(cwd, ".codex", "lsp-client.json")];
-  return value.split(delimiter).filter((entry) => entry.length > 0).map((entry) => isAbsolute(entry) ? entry : join(cwd, entry));
+  const rawEntries = value.split(delimiter).filter((entry) => entry.length > 0);
+  const paths = rawEntries.map((entry) => isAbsolute(entry) ? entry : join(cwd, entry));
+  const omoRel = rawEntries.some((entry) => !isAbsolute(entry) && entry.replaceAll("\\", "/") === ".omo/lsp-client.json");
+  if (omoRel) {
+    const codexFallback = join(cwd, ".codex", "lsp-client.json");
+    if (!paths.includes(codexFallback))
+      paths.push(codexFallback);
+  }
+  return paths;
 }
 function translateHomeConfigEnv(value, home, fallback) {
   if (value === undefined || value.length === 0)
     return join(home, fallback);
   return isAbsolute(value) ? value : join(home, value);
+}
+function resolveFallbackUserConfig(primary, home, configured) {
+  if (existsSync2(primary))
+    return primary;
+  if (configured && isAbsolute(configured))
+    return primary;
+  for (const rel of [".omo/lsp-client.json", ".codex/lsp-client.json"]) {
+    const candidate = join(home, rel);
+    if (candidate !== primary && existsSync2(candidate))
+      return candidate;
+  }
+  return primary;
 }
 function canonicalCwd(cwd) {
   const resolved = resolve(cwd);
@@ -7576,14 +7598,10 @@ async function runMcpStdioProxy(options = {}) {
         const enclosing = clientRoots.filter((candidate) => isPathInside(candidate, target));
         root = enclosing.sort((left, right) => right.length - left.length)[0] ?? root;
       }
-      if (root === undefined)
-        return context;
-      let rootContext = rootContexts.get(root);
-      if (rootContext === undefined) {
-        rootContext = createStandaloneMcpRequestContext({ ...contextInput, cwd: root });
-        rootContexts.set(root, rootContext);
+      if (root === undefined) {
+        return options.context ?? createStandaloneMcpRequestContext(contextInput);
       }
-      return rootContext;
+      return createStandaloneMcpRequestContext({ ...contextInput, cwd: root });
     };
     const ensure = options.ensure ?? ensureLeasedDaemon;
     let warmup;

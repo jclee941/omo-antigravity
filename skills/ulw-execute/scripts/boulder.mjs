@@ -1,8 +1,67 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 const ACTIVE_STATUSES = new Set(['active', 'paused'])
+const LOCK_TIMEOUT_MS = 5000
+const STALE_LOCK_MS = 10000
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
+
+function sleepSync(ms) {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms)
+}
+
+function isPidAlive(pid) {
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return Boolean(error && error.code === 'EPERM')
+  }
+}
+
+function tryClearStaleLock(lockPath) {
+  const stat = lstatSync(lockPath, { throwIfNoEntry: false })
+  if (!stat) return
+  if (stat.isSymbolicLink()) throw new Error('Refused symlinked Boulder lock: ' + lockPath)
+  let stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS
+  if (!stale) {
+    try {
+      const holder = JSON.parse(readFileSync(lockPath, 'utf8'))
+      if (typeof holder?.pid === 'number' && !isPidAlive(holder.pid)) stale = true
+    } catch {
+      // Lock writer may still be flushing; only clear after age threshold.
+    }
+  }
+  if (!stale) return
+  const recheck = lstatSync(lockPath, { throwIfNoEntry: false })
+  if (recheck && !recheck.isSymbolicLink() && recheck.ino === stat.ino && recheck.mtimeMs === stat.mtimeMs) {
+    try { unlinkSync(lockPath) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+}
+
+function withBoulderLock(omoDir, fn) {
+  const lockPath = join(omoDir, '.boulder.lock')
+  const token = JSON.stringify({ pid: process.pid, nonce: randomUUID(), createdAt: Date.now() }) + '\n'
+  const deadline = Date.now() + LOCK_TIMEOUT_MS
+  while (true) {
+    try {
+      writeFileSync(lockPath, token, { flag: 'wx', mode: 0o600 })
+      break
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      tryClearStaleLock(lockPath)
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for Boulder lock: ' + lockPath)
+      sleepSync(15)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    try { unlinkSync(lockPath) } catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+}
 
 function assertRegularOrMissing(path, expectedType) {
   const stat = lstatSync(path, { throwIfNoEntry: false })
@@ -107,87 +166,91 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
   const omoDir = join(cwd, '.omo')
   if (!assertRegularOrMissing(omoDir, 'dir')) mkdirSync(omoDir)
   const filePath = join(omoDir, 'boulder.json')
-  assertRegularOrMissing(filePath, 'file')
 
-  const existing = readRawBoulder(cwd) ?? {}
-  const now = new Date().toISOString()
-  const works = {}
+  return withBoulderLock(omoDir, () => {
+    assertRegularOrMissing(omoDir, 'dir')
+    assertRegularOrMissing(filePath, 'file')
 
-  if (existing.works && typeof existing.works === 'object' && !Array.isArray(existing.works)) {
-    for (const [key, value] of Object.entries(existing.works)) {
-      if (value && typeof value === 'object' && !Array.isArray(value)) works[key] = { ...value }
+    const existing = readRawBoulder(cwd) ?? {}
+    const now = new Date().toISOString()
+    const works = {}
+
+    if (existing.works && typeof existing.works === 'object' && !Array.isArray(existing.works)) {
+      for (const [key, value] of Object.entries(existing.works)) {
+        if (value && typeof value === 'object' && !Array.isArray(value)) works[key] = { ...value }
+      }
+    } else if (planSlugFromBoulder(existing)) {
+      const legacySlug = planSlugFromBoulder(existing)
+      const legacyId = typeof existing.active_work_id === 'string' && existing.active_work_id.trim() ? existing.active_work_id.trim() : legacySlug
+      works[legacyId] = {
+        work_id: legacyId,
+        active_plan: existing.active_plan ?? '.omo/plans/' + legacySlug + '.md',
+        plan_name: existing.plan_name ?? legacySlug,
+        status: existing.status ?? 'active',
+        started_at: existing.started_at ?? now,
+        updated_at: existing.updated_at ?? now,
+        session_ids: Array.isArray(existing.session_ids) ? [...existing.session_ids] : [],
+        session_origins: existing.session_origins && typeof existing.session_origins === 'object' ? { ...existing.session_origins } : {},
+        ...(existing.worktree_path ? { worktree_path: existing.worktree_path } : {}),
+        task_sessions: existing.task_sessions && typeof existing.task_sessions === 'object' ? { ...existing.task_sessions } : {},
+      }
     }
-  } else if (planSlugFromBoulder(existing)) {
-    const legacySlug = planSlugFromBoulder(existing)
-    const legacyId = typeof existing.active_work_id === 'string' && existing.active_work_id.trim() ? existing.active_work_id.trim() : legacySlug
-    works[legacyId] = {
-      work_id: legacyId,
-      active_plan: existing.active_plan ?? '.omo/plans/' + legacySlug + '.md',
-      plan_name: existing.plan_name ?? legacySlug,
-      status: existing.status ?? 'active',
-      started_at: existing.started_at ?? now,
-      updated_at: existing.updated_at ?? now,
-      session_ids: Array.isArray(existing.session_ids) ? [...existing.session_ids] : [],
-      session_origins: existing.session_origins && typeof existing.session_origins === 'object' ? { ...existing.session_origins } : {},
-      ...(existing.worktree_path ? { worktree_path: existing.worktree_path } : {}),
-      task_sessions: existing.task_sessions && typeof existing.task_sessions === 'object' ? { ...existing.task_sessions } : {},
+
+    const prior = works[workId] ?? {}
+    const priorSessions = Array.isArray(prior.session_ids) ? [...prior.session_ids] : []
+    const priorOrigins = prior.session_origins && typeof prior.session_origins === 'object' ? { ...prior.session_origins } : {}
+    const taggedSession = sessionId ? (sessionId.includes(':') ? sessionId : 'agy:' + sessionId) : null
+    if (taggedSession && !priorSessions.includes(taggedSession)) {
+      priorSessions.push(taggedSession)
+      priorOrigins[taggedSession] = priorSessions.length === 1 ? 'direct' : 'appended'
     }
-  }
 
-  const prior = works[workId] ?? {}
-  const priorSessions = Array.isArray(prior.session_ids) ? [...prior.session_ids] : []
-  const priorOrigins = prior.session_origins && typeof prior.session_origins === 'object' ? { ...prior.session_origins } : {}
-  const taggedSession = sessionId ? (sessionId.includes(':') ? sessionId : 'agy:' + sessionId) : null
-  if (taggedSession && !priorSessions.includes(taggedSession)) {
-    priorSessions.push(taggedSession)
-    priorOrigins[taggedSession] = priorSessions.length === 1 ? 'direct' : 'appended'
-  }
+    const activePlan = typeof prior.active_plan === 'string' && prior.active_plan.trim()
+      ? prior.active_plan
+      : '.omo/plans/' + planSlug + '.md'
+    const updated = {
+      ...prior,
+      work_id: workId,
+      active_plan: activePlan,
+      plan_name: planSlug,
+      status,
+      started_at: typeof prior.started_at === 'string' ? prior.started_at : now,
+      updated_at: now,
+      session_ids: priorSessions,
+      session_origins: priorOrigins,
+      task_sessions: prior.task_sessions && typeof prior.task_sessions === 'object' ? { ...prior.task_sessions } : {},
+    }
+    if (worktreePath) updated.worktree_path = worktreePath
+    if (status === 'completed') {
+      updated.ended_at = now
+      delete updated.stale_since
+    } else if (status === 'active') {
+      delete updated.ended_at
+      delete updated.stale_since
+    }
+    works[workId] = updated
 
-  const activePlan = typeof prior.active_plan === 'string' && prior.active_plan.trim()
-    ? prior.active_plan
-    : '.omo/plans/' + planSlug + '.md'
-  const updated = {
-    ...prior,
-    work_id: workId,
-    active_plan: activePlan,
-    plan_name: planSlug,
-    status,
-    started_at: typeof prior.started_at === 'string' ? prior.started_at : now,
-    updated_at: now,
-    session_ids: priorSessions,
-    session_origins: priorOrigins,
-    task_sessions: prior.task_sessions && typeof prior.task_sessions === 'object' ? { ...prior.task_sessions } : {},
-  }
-  if (worktreePath) updated.worktree_path = worktreePath
-  if (status === 'completed') {
-    updated.ended_at = now
-    delete updated.stale_since
-  } else if (status === 'active') {
-    delete updated.ended_at
-    delete updated.stale_since
-  }
-  works[workId] = updated
+    const mirrorId = selectMirrorKey(works, status === 'active' ? workId : (typeof existing.active_work_id === 'string' ? existing.active_work_id : workId))
+    const mirror = works[mirrorId] ?? updated
+    const nextState = {
+      schema_version: 2,
+      active_work_id: mirror.work_id,
+      works,
+      active_plan: mirror.active_plan,
+      plan_name: mirror.plan_name,
+      status: mirror.status,
+      started_at: mirror.started_at,
+      ...(mirror.ended_at ? { ended_at: mirror.ended_at } : {}),
+      updated_at: mirror.updated_at,
+      session_ids: [...mirror.session_ids],
+      session_origins: { ...mirror.session_origins },
+      ...(mirror.worktree_path ? { worktree_path: mirror.worktree_path } : {}),
+      task_sessions: { ...mirror.task_sessions },
+    }
 
-  const mirrorId = selectMirrorKey(works, status === 'active' ? workId : (typeof existing.active_work_id === 'string' ? existing.active_work_id : workId))
-  const mirror = works[mirrorId] ?? updated
-  const nextState = {
-    schema_version: 2,
-    active_work_id: mirror.work_id,
-    works,
-    active_plan: mirror.active_plan,
-    plan_name: mirror.plan_name,
-    status: mirror.status,
-    started_at: mirror.started_at,
-    ...(mirror.ended_at ? { ended_at: mirror.ended_at } : {}),
-    updated_at: mirror.updated_at,
-    session_ids: [...mirror.session_ids],
-    session_origins: { ...mirror.session_origins },
-    ...(mirror.worktree_path ? { worktree_path: mirror.worktree_path } : {}),
-    task_sessions: { ...mirror.task_sessions },
-  }
-
-  const temp = join(omoDir, '.boulder-' + randomUUID() + '.tmp')
-  writeFileSync(temp, JSON.stringify(nextState, null, 2) + '\n', { mode: 0o600 })
-  renameSync(temp, filePath)
-  return nextState
+    const temp = join(omoDir, '.boulder-' + randomUUID() + '.tmp')
+    writeFileSync(temp, JSON.stringify(nextState, null, 2) + '\n', { mode: 0o600 })
+    renameSync(temp, filePath)
+    return nextState
+  })
 }

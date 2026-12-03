@@ -354,3 +354,82 @@ test('start --sync-boulder mirrors Antigravity run lifecycle to .omo/boulder.jso
   await symlink(outside, boulderPath)
   await assert.rejects(work.cli(workflow, 'start', 'gamma-2', 'gamma', '--sync-boulder'), /symlinked Boulder/)
 })
+
+test('import-boulder rejects incompatible existing runs before modifying Boulder state', async t => {
+  const work = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/alpha.md'), '# Alpha\n\n## Todos\n- [ ] 1. Ship alpha\n')
+  const boulderPath = join(work.cwd, '.omo/boulder.json')
+  const initialBoulder = {
+    schema_version: 2,
+    active_work_id: 'alpha-work',
+    works: {
+      'alpha-work': {
+        work_id: 'alpha-work',
+        active_plan: '.omo/plans/alpha.md',
+        plan_name: 'alpha',
+        status: 'paused',
+        started_at: '2026-12-02T00:00:00Z',
+        session_ids: ['senpi:s1'],
+      },
+      'alpha-other': {
+        work_id: 'alpha-other',
+        active_plan: '.omo/plans/alpha.md',
+        plan_name: 'alpha',
+        status: 'paused',
+        started_at: '2026-12-02T01:00:00Z',
+        session_ids: ['senpi:s2'],
+      },
+    },
+    active_plan: '.omo/plans/alpha.md',
+    plan_name: 'alpha',
+    status: 'paused',
+    started_at: '2026-12-02T00:00:00Z',
+    session_ids: ['senpi:s1'],
+  }
+  await writeFile(boulderPath, JSON.stringify(initialBoulder, null, 2))
+
+  // Ordinary run without Boulder binding must reject import into the same run id without mutating boulder.json.
+  await work.cli(workflow, 'start', 'plain-run', 'alpha')
+  await assert.rejects(work.cli(workflow, 'import-boulder', 'alpha-work', 'plain-run'), /different Boulder binding/)
+  assert.equal(JSON.parse(await readFile(boulderPath, 'utf8')).works['alpha-work'].status, 'paused')
+
+  // Run bound to alpha-work must reject importing alpha-other into it or re-starting with mismatched --sync-boulder binding.
+  await work.cli(workflow, 'import-boulder', 'alpha-work', 'bound-run')
+  await assert.rejects(work.cli(workflow, 'import-boulder', 'alpha-other', 'bound-run'), /different Boulder binding/)
+  assert.equal(JSON.parse(await readFile(boulderPath, 'utf8')).works['alpha-other'].status, 'paused')
+  await assert.rejects(work.cli(workflow, 'start', 'bound-run', 'alpha', '--sync-boulder'), /different Boulder binding/)
+})
+
+test('concurrent Boulder synchronizations preserve every work without lost updates and recover stale locks', async t => {
+  const work = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  const names = ['w1', 'w2', 'w3', 'w4', 'w5']
+  await Promise.all(names.map(name =>
+    writeFile(join(work.cwd, '.omo/plans', name + '.md'), `# ${name}\n\n## Todos\n- [ ] 1. Complete ${name}\n`)))
+
+  // Seed a stale lock held by a dead process to prove safe stale-lock recovery.
+  const dead = await run(process.execPath, ['-e', 'console.log(process.pid)'])
+  const deadPid = Number(dead.stdout.trim())
+  await writeFile(join(work.cwd, '.omo/.boulder.lock'), JSON.stringify({ pid: deadPid, nonce: 'stale', createdAt: Date.now() }) + '\n')
+
+  await Promise.all(names.map(name => work.cli(workflow, 'start', name, name, '--sync-boulder')))
+  const boulderPath = join(work.cwd, '.omo/boulder.json')
+  const afterStarts = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.deepEqual(Object.keys(afterStarts.works).sort(), names)
+  for (const name of names) assert.equal(afterStarts.works[name].status, 'active')
+
+  await Promise.all(names.map(async name => {
+    await work.cli(workflow, 'begin', name, '1')
+    await work.cli(workflow, 'done', name, '1', `Verified ${name}`)
+  }))
+  await Promise.all(names.map(name => work.cli(workflow, 'finish', name)))
+
+  const afterFinish = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.deepEqual(Object.keys(afterFinish.works).sort(), names)
+  for (const name of names) {
+    assert.equal(afterFinish.works[name].status, 'completed')
+    assert.ok(afterFinish.works[name].ended_at)
+  }
+  await assert.rejects(readFile(join(work.cwd, '.omo/.boulder.lock')), { code: 'ENOENT' })
+})

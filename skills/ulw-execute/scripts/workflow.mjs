@@ -101,6 +101,12 @@ function importBoulder(workIdArg, runIdArg) {
     boulderWorkId: work.workId, createdAt: new Date().toISOString(),
   })
   if (journal.header.planSlug !== work.planSlug) throw new Error('Run id already belongs to ' + journal.header.planSlug)
+  if (journal.header.boulderWorkId !== work.workId) {
+    throw new Error('Run id already exists with a different Boulder binding (' + (journal.header.boulderWorkId ?? 'none') + '). Choose a fresh run id.')
+  }
+  if (JSON.stringify(journal.header.policy ?? options()) !== JSON.stringify(policy)) {
+    throw new Error('Run already has a different profile or delivery scope.')
+  }
   syncBoulderWork(process.cwd(), { workId: work.workId, planSlug: work.planSlug, status: 'active', worktreePath: policy.existingWorktree })
   return summary(state(journal.header, journal.read()))
 }
@@ -143,6 +149,9 @@ function main([command, runId, taskId, ...tail]) {
     const journal = open('runs', runId, header)
     if (tail.length && JSON.stringify(journal.header.policy ?? options()) !== JSON.stringify(policy)) throw new Error('Run already has a different profile or delivery scope.')
     if (journal.header.planSlug !== planSlug) throw new Error('Run id already belongs to ' + journal.header.planSlug)
+    if (policy.syncBoulder && journal.header.boulderWorkId !== runId) {
+      throw new Error('Run id already exists with a different Boulder binding (' + (journal.header.boulderWorkId ?? 'none') + ').')
+    }
     if (journal.header.boulderWorkId) {
       syncBoulderWork(process.cwd(), { workId: journal.header.boulderWorkId, planSlug, status: 'active', worktreePath: policy.existingWorktree })
     }

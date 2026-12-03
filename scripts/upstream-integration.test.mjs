@@ -97,6 +97,80 @@ test('lsp-context preserves .omo primary priority and falls back to upstream .co
   assert.equal(contextFor(cwd, home).userConfigPath, join(home, '.gemini', 'config', 'lsp-client.json'));
 });
 
+test('omo_lsp MCP applies upstream .codex project and ~/.omo user config fallbacks across workspace roots', async t => {
+  const dir = tempDir(t, 'omo-lsp-mcp-fb-');
+  const home = join(dir, 'home');
+  const ws = join(dir, 'ws');
+  const daemonDir = join(dir, 'daemon');
+  mkdirSync(join(home, '.omo'), { recursive: true });
+  mkdirSync(join(ws, '.codex'), { recursive: true });
+  mkdirSync(daemonDir, { recursive: true });
+
+  writeFileSync(join(home, '.omo', 'lsp-client.json'), JSON.stringify({
+    lsp: {
+      'custom-omo-user': { command: [process.execPath, '-v'], extensions: ['.omouser'] },
+    },
+  }));
+  writeFileSync(join(ws, '.codex', 'lsp-client.json'), JSON.stringify({
+    lsp: {
+      pyright: { priority: 100, extensions: ['.py', '.codexproj'] },
+    },
+  }));
+
+  const child = spawn(process.execPath, [join(root, 'runtime/lsp/cli.js'), 'mcp'], {
+    env: {
+      ...process.env,
+      HOME: home,
+      OMO_LSP_DAEMON_DIR: daemonDir,
+      LSP_TOOLS_MCP_PROJECT_CONFIG: '.omo/lsp-client.json',
+      LSP_TOOLS_MCP_USER_CONFIG: '.gemini/config/lsp-client.json',
+      LSP_TOOLS_MCP_INSTALL_DECISIONS: '.gemini/config/lsp-install-decisions.json',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    child.kill();
+    try {
+      const owner = JSON.parse(readFileSync(join(daemonDir, 'v0.1.0', 'daemon.owner'), 'utf8'));
+      if (typeof owner?.pid === 'number') {
+        try { process.kill(owner.pid, 'SIGTERM'); } catch {}
+      }
+      if (typeof owner?.endpoint?.path === 'string' && owner.endpoint.path.startsWith('/tmp/omo-lsp-')) {
+        rmSync(dirname(owner.endpoint.path), { recursive: true, force: true });
+      }
+    } catch {}
+  });
+
+  const rl = createInterface({ input: child.stdout });
+  const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
+  const statusText = await new Promise((resolveStatus, rejectStatus) => {
+    const timer = setTimeout(() => rejectStatus(new Error('omo_lsp MCP status timed out')), 10000);
+    rl.on('line', line => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'roots/list') {
+        send({ jsonrpc: '2.0', id: msg.id, result: { roots: [{ uri: 'file://' + ws, name: 'ws' }] } });
+        return;
+      }
+      if (msg.id === 1) {
+        send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+        send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'status', arguments: {} } });
+      } else if (msg.id === 2) {
+        clearTimeout(timer);
+        resolveStatus(msg.result?.content?.[0]?.text ?? '');
+      }
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 'test', version: '1' } },
+    });
+  });
+
+  assert.match(statusText, /custom-omo-user:.*source=user;.*\.omouser/);
+  assert.match(statusText, /pyright:.*source=project;.*\.codexproj/);
+});
+
 test('LSP client reuses a live legacy owner socket across TMPDIRs and ignores dead or non-socket owners', {
   skip: process.platform === 'win32',
 }, async t => {
