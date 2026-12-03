@@ -22,7 +22,7 @@ function fixture(t) {
     assert.equal(call.stderr,'');
     return JSON.parse(call.stdout);
   }
-  return {cwd,data,invoke};
+  return {dir,cwd,data,invoke};
 }
 
 test('static and glob rules reach the correct conversation and drain only once',t=>{
@@ -207,31 +207,118 @@ test('continuation only touches a named actionable run and respects cancellation
   assert.deepEqual(invoke('Stop',event),{});
 });
 
-test('multi-edit edit_file sends MultiEdit payload to comment-checker', t => {
+test('comment-checker handles Write, single Edit, MultiEdit, relative paths, and ignores empty Edits or reads', t => {
   const {cwd,data,invoke} = fixture(t);
   const bin = join(data,'bin');
   mkdirSync(bin,{recursive:true});
+  const log = join(data,'cc-calls.jsonl');
   const stub = join(bin,'comment-checker');
   writeFileSync(stub, [
     '#!/usr/bin/env node',
-    'import { readFileSync } from "node:fs";',
+    'import { appendFileSync, readFileSync } from "node:fs";',
     'const payload = JSON.parse(readFileSync(0,"utf8"));',
-    'if (payload.tool_name === "MultiEdit" && Array.isArray(payload.tool_input?.edits) && payload.tool_input.edits.length === 2) {',
-    '  process.stderr.write("MULTI_EDIT_OK:" + payload.tool_input.file_path + ":" + payload.tool_input.edits[1].new_string);',
-    '  process.exit(2);',
-    '}',
-    'process.exit(0);',
+    `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ tool_name: payload.tool_name, tool_input: payload.tool_input }) + "\\n");`,
+    'process.stderr.write("CC:" + payload.tool_name + ":" + payload.tool_input.file_path);',
+    'process.exit(2);',
   ].join('\n'));
   chmodSync(stub, 0o755);
+  const env = {OMO_AGY_EDIT_DIAGNOSTICS:'0', PATH:bin + delimiter + (process.env.PATH ?? '')};
   const target = join(cwd,'multi.js');
   writeFileSync(target,'const a = 1;\nconst b = 2;\n');
-  const event = {toolCall:{name:'edit_file',args:{Path:'multi.js',Edits:[
+
+  // 1. write_file -> Write with resolved absolute path
+  invoke('PostToolUse', {toolCall:{name:'write_file',args:{Path:'multi.js',Content:'// note\nconst a = 1;\n'}}}, env);
+  assert.match(JSON.stringify(invoke('PreInvocation')), new RegExp('CC:Write:' + target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  // 2. single edit_file -> Edit
+  invoke('PostToolUse', {toolCall:{name:'edit_file',args:{Path:'multi.js',Target:'const a = 1;',Replacement:'// set a\nconst a = 1;'}}}, env);
+  assert.match(JSON.stringify(invoke('PreInvocation')), /CC:Edit:/);
+
+  // 3. multi-edit edit_file -> MultiEdit (including omitted Target defaulting to "")
+  invoke('PostToolUse', {toolCall:{name:'edit_file',args:{Path:'multi.js',Edits:[
     {Target:'const a = 1;',Replacement:'// set a\nconst a = 1;'},
-    {Target:'const b = 2;',Replacement:'// set b\nconst b = 2;'},
-  ]}}};
-  invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:'0', PATH:bin + delimiter + (process.env.PATH ?? '')});
-  const delivered = JSON.stringify(invoke('PreInvocation'));
-  assert.match(delivered, /MULTI_EDIT_OK:.*multi\.js:\/\/ set b/);
+    {Replacement:'// appended\nconst b = 2;'},
+  ]}}}, env);
+  assert.match(JSON.stringify(invoke('PreInvocation')), /CC:MultiEdit:/);
+
+  // 4. empty Edits, read_file, and LSP format must NOT invoke comment-checker
+  invoke('PostToolUse', {toolCall:{name:'edit_file',args:{Path:'multi.js',Edits:[]}}}, env);
+  invoke('PostToolUse', {toolCall:{name:'read_file',args:{Path:'multi.js'}}}, env);
+  invoke('PostToolUse', {toolCall:{name:'call_mcp_tool',args:{ServerName:'omo_lsp',ToolName:'format',Arguments:{filePath:target}}}, result:'Formatted ' + target}, env);
+  assert.deepEqual(invoke('PreInvocation').injectSteps, []);
+
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].tool_name, 'Write');
+  assert.equal(calls[0].tool_input.file_path, target);
+  assert.equal(calls[1].tool_name, 'Edit');
+  assert.equal(calls[1].tool_input.old_string, 'const a = 1;');
+  assert.equal(calls[2].tool_name, 'MultiEdit');
+  assert.deepEqual(calls[2].tool_input.edits, [
+    {old_string:'const a = 1;', new_string:'// set a\nconst a = 1;'},
+    {old_string:'', new_string:'// appended\nconst b = 2;'},
+  ]);
+});
+
+test('upstream omo.jsonc telemetry.enabled=false suppresses opt-in local metrics', t => {
+  const {dir,cwd,data,invoke} = fixture(t);
+  mkdirSync(join(dir,'.omo'), {recursive:true});
+  writeFileSync(join(dir,'.omo','omo.jsonc'), '// disable telemetry\n{ "telemetry": { "enabled": false, }, }\n');
+  invoke('SessionStart', {}, {OMO_AGY_LOCAL_METRICS:'1'});
+  assert.equal(existsSync(join(data,'session-counts.jsonl')), false);
+
+  // Project override re-enabling telemetry allows opt-in metrics again.
+  writeFileSync(join(cwd,'.omo','omo.jsonc'), '{ "[native]": { "telemetry": { "enabled": true } } }\n');
+  invoke('SessionStart', {conversationId:'two'}, {OMO_AGY_LOCAL_METRICS:'1'});
+  assert.equal(existsSync(join(data,'session-counts.jsonl')), true);
+});
+
+test('session start reminds the lead of unfinished upstream Boulder work without duplicating tracked runs or notifying subagents', t => {
+  const {cwd,invoke} = fixture(t);
+  mkdirSync(join(cwd,'.omo','plans'), {recursive:true});
+  writeFileSync(join(cwd,'.omo','plans','migrate.md'), '# Migrate\n## Todos\n- [ ] 1. Migrate storage\n');
+  writeFileSync(join(cwd,'.omo','boulder.json'), JSON.stringify({
+    schema_version: 2,
+    active_work_id: 'migrate-1234abcd',
+    works: {
+      'migrate-1234abcd': {
+        work_id: 'migrate-1234abcd',
+        active_plan: '.omo/plans/migrate.md',
+        plan_name: 'migrate',
+        status: 'active',
+        started_at: '2026-12-03T00:00:00Z',
+        session_ids: ['senpi:s1'],
+      },
+      'done-00000001': {
+        work_id: 'done-00000001',
+        active_plan: '.omo/plans/old.md',
+        plan_name: 'old',
+        status: 'completed',
+        started_at: '2026-12-01T00:00:00Z',
+        session_ids: ['senpi:s0'],
+      },
+    },
+    active_plan: '.omo/plans/migrate.md',
+    plan_name: 'migrate',
+    status: 'active',
+    started_at: '2026-12-03T00:00:00Z',
+    session_ids: ['senpi:s1'],
+  }, null, 2));
+
+  const leadMsg = JSON.stringify(invoke('SessionStart', {rootConversationId:'one'}));
+  assert.match(leadMsg, /migrate-1234abcd \(migrate\)/);
+  assert.doesNotMatch(leadMsg, /done-00000001/);
+
+  const childMsg = JSON.stringify(invoke('SessionStart', {conversationId:'child', rootConversationId:'one'}));
+  assert.doesNotMatch(childMsg, /migrate-1234abcd/);
+
+  // Once imported into a local run, SessionStart reports the local run and does not emit a duplicate Boulder notice.
+  const cli = fileURLToPath(new URL('../skills/ulw-execute/scripts/workflow.mjs', import.meta.url));
+  const imported = spawnSync(process.execPath, [cli, 'import-boulder'], {cwd, encoding:'utf8'});
+  assert.equal(imported.status, 0, imported.stderr);
+  const afterImport = JSON.stringify(invoke('SessionStart', {conversationId:'lead-2', rootConversationId:'lead-2'}));
+  assert.match(afterImport, /Unfinished OmO runs in this workspace: migrate-1234abcd/);
+  assert.doesNotMatch(afterImport, /Unfinished upstream OmO Boulder work/);
 });
 
 test('shared long PLUGIN_DATA LSP daemon stays reachable across different per-run TMPDIRs', {

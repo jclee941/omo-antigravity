@@ -46,7 +46,7 @@ The PR job [Plugin tests](.github/workflows/ci.yml) uses Node 24 and clangd. Its
 
 ```bash
 node scripts/check-upstream.mjs
-node --test hooks/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
+node --test hooks/*.test.mjs scripts/*.test.mjs skills/{doctor,ulw-execute,mass-ulw}/scripts/*.test.mjs
 ```
 
 Run `bash scripts/smoke-test.sh` for changes to packaged paths, hooks or MCP startup.

@@ -271,3 +271,86 @@ test('closing a borrowed direct checkout requires clean changes integrated into 
   assert.equal((await work.json(laneCli, 'direct', 'close', 'wave')).status, 'closed')
   assert.equal(await git('-C', path, 'branch', '--show-current'), 'owned-elsewhere')
 })
+
+test('import-boulder adopts upstream v2 Boulder work, preserves sibling works, and marks completion back', async t => {
+  const work = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/alpha.md'), '# Alpha\n\n## Todos\n- [ ] 1. Ship alpha\n')
+  await writeFile(join(work.cwd, '.omo/plans/beta.md'), '# Beta\n\n## Todos\n- [ ] 1. Ship beta\n')
+  const boulderPath = join(work.cwd, '.omo/boulder.json')
+  await writeFile(boulderPath, JSON.stringify({
+    schema_version: 2,
+    active_work_id: 'alpha-11223344',
+    works: {
+      'alpha-11223344': {
+        work_id: 'alpha-11223344',
+        active_plan: '.omo/plans/alpha.md',
+        plan_name: 'alpha',
+        status: 'paused',
+        started_at: '2026-12-02T00:00:00Z',
+        session_ids: ['senpi:s-alpha'],
+      },
+      'beta-55667788': {
+        work_id: 'beta-55667788',
+        active_plan: '.omo/plans/beta.md',
+        plan_name: 'beta',
+        status: 'active',
+        started_at: '2026-12-02T01:00:00Z',
+        session_ids: ['senpi:s-beta'],
+      },
+    },
+    active_plan: '.omo/plans/alpha.md',
+    plan_name: 'alpha',
+    status: 'paused',
+    started_at: '2026-12-02T00:00:00Z',
+    session_ids: ['senpi:s-alpha'],
+  }, null, 2))
+
+  const before = await work.json(workflow, 'active')
+  assert.deepEqual(before.boulderWorks.map(item => item.workId), ['alpha-11223344', 'beta-55667788'])
+
+  const adopted = await work.json(workflow, 'import-boulder')
+  assert.equal(adopted.runId, 'alpha-11223344')
+  assert.equal(adopted.boulderWorkId, 'alpha-11223344')
+  assert.equal(adopted.planSlug, 'alpha')
+  await work.cli(workflow, 'begin', 'alpha-11223344', '1')
+  await work.cli(workflow, 'done', 'alpha-11223344', '1', 'Verified alpha end-to-end')
+  await work.cli(workflow, 'finish', 'alpha-11223344')
+
+  const afterBoulder = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.equal(afterBoulder.schema_version, 2)
+  assert.equal(afterBoulder.works['alpha-11223344'].status, 'completed')
+  assert.ok(afterBoulder.works['alpha-11223344'].ended_at)
+  assert.equal(afterBoulder.works['beta-55667788'].status, 'active')
+  assert.equal(afterBoulder.active_work_id, 'beta-55667788')
+  assert.equal(afterBoulder.plan_name, 'beta')
+})
+
+test('start --sync-boulder mirrors Antigravity run lifecycle to .omo/boulder.json and refuses symlinked boulder files', async t => {
+  const work = await workspace(t)
+  await mkdir(join(work.cwd, '.omo/plans'), { recursive: true })
+  await writeFile(join(work.cwd, '.omo/plans/gamma.md'), '# Gamma\n\n## Todos\n- [ ] 1. Verify gamma\n')
+  const boulderPath = join(work.cwd, '.omo/boulder.json')
+
+  const started = await work.json(workflow, 'start', 'gamma-run', 'gamma', '--sync-boulder')
+  assert.equal(started.boulderWorkId, 'gamma-run')
+  const mid = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.equal(mid.schema_version, 2)
+  assert.equal(mid.active_work_id, 'gamma-run')
+  assert.equal(mid.works['gamma-run'].status, 'active')
+
+  await work.cli(workflow, 'begin', 'gamma-run', '1')
+  await work.cli(workflow, 'done', 'gamma-run', '1', 'Gamma verified')
+  await work.cli(workflow, 'finish', 'gamma-run')
+  const done = JSON.parse(await readFile(boulderPath, 'utf8'))
+  assert.equal(done.works['gamma-run'].status, 'completed')
+  assert.ok(done.works['gamma-run'].ended_at)
+
+  // Symlinked .omo/boulder.json must be refused cleanly.
+  const external = await workspace(t)
+  const outside = join(external.cwd, 'escape.json')
+  await writeFile(outside, '{}')
+  await rm(boulderPath)
+  await symlink(outside, boulderPath)
+  await assert.rejects(work.cli(workflow, 'start', 'gamma-2', 'gamma', '--sync-boulder'), /symlinked Boulder/)
+})
