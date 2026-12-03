@@ -24,7 +24,7 @@ function isPidAlive(pid) {
 function tryClearStaleLock(lockPath) {
   const stat = lstatSync(lockPath, { throwIfNoEntry: false })
   if (!stat) return
-  if (stat.isSymbolicLink()) throw new Error('Refused symlinked Boulder lock: ' + lockPath)
+  if (stat.isSymbolicLink()) throw new Error('Refused symlinked state lock: ' + lockPath)
   let stale = Date.now() - stat.mtimeMs > STALE_LOCK_MS
   if (!stale) {
     try {
@@ -41,8 +41,7 @@ function tryClearStaleLock(lockPath) {
   }
 }
 
-function withBoulderLock(omoDir, fn) {
-  const lockPath = join(omoDir, '.boulder.lock')
+export function withStateFileLock(lockPath, fn) {
   const token = JSON.stringify({ pid: process.pid, nonce: randomUUID(), createdAt: Date.now() }) + '\n'
   const deadline = Date.now() + LOCK_TIMEOUT_MS
   while (true) {
@@ -52,7 +51,7 @@ function withBoulderLock(omoDir, fn) {
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
       tryClearStaleLock(lockPath)
-      if (Date.now() >= deadline) throw new Error('Timed out waiting for Boulder lock: ' + lockPath)
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for state lock: ' + lockPath)
       sleepSync(15)
     }
   }
@@ -262,7 +261,7 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
   if (!assertRegularOrMissing(omoDir, 'dir')) mkdirSync(omoDir)
   const filePath = join(omoDir, 'boulder.json')
 
-  return withBoulderLock(omoDir, () => {
+  return withStateFileLock(join(omoDir, '.boulder.lock'), () => {
     assertRegularOrMissing(omoDir, 'dir')
     assertRegularOrMissing(filePath, 'file')
 

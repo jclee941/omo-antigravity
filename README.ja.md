@@ -43,6 +43,21 @@ Antigravity の会話で `$` を入力してスキルピッカーを開き、`om
 
 公式ロール名とカテゴリ要件は [アップストリームエージェント](docs/ja/upstream-agents.md) を、全共有スキルおよび LazyCodex 各コンポーネント群の対応状況は [互換性と検証マトリクス](docs/ja/compatibility.md) を参照してください。
 
+## LazyCodex との比較対照表
+
+[upstream.lock.json](upstream.lock.json) に固定されたアップストリーム LazyCodex（`packages/omo-codex`）との機能比較です。
+
+| 領域 | LazyCodex (`omo-codex`) | OmO for Antigravity (`omo-antigravity`) | 実装状況 / 備考 |
+| --- | --- | --- | --- |
+| **ホストとパッケージ** | Codex CLI プラグイン（`lazycodex-ai` / `sisyphuslabs` マーケットプレイス） | Antigravity CLI（`agy`）および T3 Code Antigravity プロバイダープラグイン | 標準の `agy` プラグイン導入・権限・UI をそのまま利用 |
+| **スキル** | 29 個（共有 20 + コンポーネント 9、`lcx-*` 含む） | **35 個**（アップストリーム 28 + ホスト 7） | LazyCodex 29 種すべてに対応（`lcx-*` → `doctor`, `report-bug`, `contribute-bug-fix`）し、Senpi 固有 6 種（`give-me-tips`, `hyperplan`, `mass-ulw`, `omo-relay`, `onboarding`, `visualize`）を追加 |
+| **エージェントとルーティング** | 同梱ロール TOML 12 個 + 管理対象 `default.toml`、ロール別モデル・推論強度・`fast` ティア指定 | **20 プロファイル**（Senpi 公式 7 + ヘルパー 13、`omo-lead` 含む） | ロールの範囲はより広く `agy` ティア（`inherit`, `flash`, `pro`）へ対応付け；厳密なモデル/推論強度固定および Senpi カテゴリゲートは非対応 |
+| **MCP サーバー** | 4 個同梱（`lsp`, `git_bash`, `context7`, `grep_app`） | **同一 4 個同梱**（`lsp`, `git_bash`, `context7`, `grep_app`） | MCP roots によるパス解決、長いデーモンパス向け POSIX `/tmp` フォールバックソケット、`.omo`/`.codex`/`~/.gemini` の LSP 設定フォールバックを追加 |
+| **ルールと編集フィードバック** | `SessionStart`, `UserPromptSubmit`, `PostToolUse`（ルール、`comment-checker`、LSP 診断） | `SessionStart` + `PostToolUse` → `PreInvocation` キュードレイン | ルール CLI、PID 再利用対策付きドレインによるネスト `AGENTS.md` 全文チャンク配送、`comment-checker`（`MultiEdit` 含む）、編集および LSP rename・format 後の自動診断に対応 |
+| **Ultrawork と継続実行** | `UserPromptSubmit`（`ultrawork`, `ulw-loop` steering）+ `Stop` 継続 | `PreInvocation` キーワードフック + アイドル時 1 回 `Stop` 自動継続 | Senpi `classify-input` 同梱 + 英/韓の質問・取消フィルタリングと `mass-ulw`/`mulw` 別名に対応；独立した `ulw-loop` steering フックはなし |
+| **アップストリーム相互運用** | `~/.omo/omo.jsonc`, `.omo`/`.codex` LSP 設定 | `~/.omo/omo.jsonc`・`.omo/omo.jsonc`, `.omo/boulder.json`（`import-boulder`, `--sync-boulder`）, `~/.omo/dags`, `.omo`/`.codex` LSP フォールバック | `agy` CLI ストアに加え T3 Code Antigravity ACP セッションも自動検出 |
+| **ホスト制約 / 未実装** | `PostCompact` リセット、`SubagentStop` 検証、`PreToolUse` スポーン/予算ガード、スレッドタイトル整理、グローバル設定移行、自動更新ブートストラップ、PostHog テレメトリ | `agy` 未提供または意図的に省略 | 実行検証はワークスペース台帳 + ゲートレビュアーで代替；更新は `scripts/update.sh` / 任意 `OMO_AGY_UPDATE_CHECKOUT`、計測はローカル任意（`OMO_AGY_LOCAL_METRICS=1`）；常駐 Senpi Kibitzer・RPC スケジューラなし |
+
 ## デモを試す
 
 ```sh

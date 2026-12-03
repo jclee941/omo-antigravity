@@ -48,6 +48,13 @@ echo >> "$installed/agents/omo-lead.md"
 [[ $(doctor_content) == '{"status":"WARN","examples":["agents/omo-lead.md"]}' ]]
 cp "$root/agents/omo-lead.md" "$installed/agents/omo-lead.md"
 
+cached_sg="$scratch/home/.cache/omo-ast-grep/bin/sg"
+mkdir -p "$(dirname "$cached_sg")"
+printf '%s\n' '#!/bin/sh' 'test "$1" = --version && echo "ast-grep 0.51.2"' > "$cached_sg"
+chmod +x "$cached_sg"
+env -i HOME="$scratch/home" PATH="$PATH" node "$installed/skills/doctor/scripts/doctor.mjs" |
+  jq -e --arg path "$cached_sg" '.checks[] | select(.check == "structural search") | .status == "PASS" and .detail == $path' >/dev/null
+
 # agy can notify a stdio server of workspace roots before initializing it.
 jq -nc '{jsonrpc:"2.0",method:"notifications/roots/list_changed"},
   {jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-03-26",

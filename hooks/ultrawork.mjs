@@ -120,9 +120,36 @@ const KEYWORD_IS_NOT_A_REQUEST = [
 const mention = new RegExp(KEYWORD, "i");
 const mask = text => "\x00".repeat(text.length);
 
-function maskInformationalMentions(visible) {
-  // Keep independent requests in the same message, including in the same sentence.
-  let text = visible.replace(/^\s*(?:what (?:does|is)|how does)\b[^.!?？\n]*[?？]/i, mask);
+// A later cancellation revokes an earlier request, including a leading "ulw:" tag.
+// Match the mode as the object so "ulw: 배포를 취소해" still requests the mode.
+const modeTarget = String.raw`(?:\b${KEYWORD}\b|(?:이|그)\s*모드)`;
+const particle = String.raw`(?:도|는|만)?요?`;
+const off = String.raw`(?:꺼(?:\s*(?:줘요?|주세요)|요)?|끄(?:고${particle}|자|세요)|(?:취소|해제|중지|중단|비활성화)(?:해(?:\s*(?:줘요?|주세요)|요)?|하(?:고${particle}|자|세요))|없이${particle}|(?:말고|빼고|제외하고)(?:서)?${particle}|(?:쓰|사용하|하|켜|돌리|걸|적용하|넣)지\s*(?:말고${particle}|말아(?:\s*(?:줘요?|주세요)|요)?|마(?:세요|요)?))`;
+const modeCommand = new RegExp(
+  String.raw`${modeTarget}(?:\s*(?:모드|실행))?(?:은|는|을|를|도)?\s*(?:좀\s*)?(?:(?<off>${off})|(?:다시\s*)?켜(?:\s*(?:줘요?|주세요)|요)?)(?=[\s,.!?;:，。！？]|$)`, "gi",
+);
+
+function afterModeCorrections(visible) {
+  let start = 0;
+  let resumed = false;
+  for (const command of visible.matchAll(modeCommand)) {
+    const named = mention.test(command[0]);
+    if (!named && !mention.test(visible.slice(0, command.index))) continue;
+    if (command.groups.off) {
+      start = command.index + command[0].length;
+      resumed = false;
+    } else if (!named && start > 0) {
+      resumed = true;
+    }
+  }
+  const remaining = visible.slice(start);
+  return resumed ? "ulw " + remaining : remaining;
+}
+
+function maskNonRequests(visible) {
+  let text = afterModeCorrections(visible);
+  if (/^\s*(?:ulw|ultrawork)\s*[:,]/i.test(text)) return text;
+  text = text.replace(/^\s*(?:what (?:does|is)|how does)\b[^.!?？\n]*[?？]/i, mask);
   for (const pattern of KEYWORD_IS_NOT_A_REQUEST) {
     text = text.replace(pattern, phrase => phrase.replace(mention, mask));
   }
@@ -132,11 +159,10 @@ function maskInformationalMentions(visible) {
 function isExplicitUltraworkRequest(value) {
   if (typeof value !== "string" || value.trimStart().startsWith("/omo:")) return false;
   const text = value.replace(/^\s*\/(?=ulw\b|ultrawork\b)/i, "");
-  const tagged = /^\s*(?:mulw|mass[- ]+ulw|ulw|ultrawork)\s*[:,]/i.test(text);
   // The native classifier recognizes standalone ulw; normalize the mass alias to that spelling.
   const input = text.replace(/^(\s*)(?:mass[- ]+ulw|mulw)(?=[\s:]|$)/i, "$1ulw");
   return classifyUltraworkInput(
-    { text: input, source: "interactive", attribution: "user", maskMentions: tagged ? undefined : maskInformationalMentions },
+    { text: input, source: "interactive", attribution: "user", maskMentions: maskNonRequests },
     { wasArmed: false, compactRearmPending: false },
   ).effective;
 }

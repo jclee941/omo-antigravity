@@ -43,6 +43,21 @@ agy --agent omo-lead
 
 官方角色名称与类别要求详见[上游代理](docs/zh-cn/upstream-agents.md)；全部共享技能及各 LazyCodex 组件的支持情况详见[兼容性与验证矩阵](docs/zh-cn/compatibility.md)。
 
+## 与 LazyCodex 的对比对照表
+
+基于 [upstream.lock.json](upstream.lock.json) 所锁定修订版本，与上游 LazyCodex（`packages/omo-codex`）的功能对比如下：
+
+| 维度 | LazyCodex (`omo-codex`) | OmO for Antigravity (`omo-antigravity`) | 实现状态 / 说明 |
+| --- | --- | --- | --- |
+| **宿主与打包** | Codex CLI 插件（`lazycodex-ai` / `sisyphuslabs` 插件市场） | Antigravity CLI（`agy`）及 T3 Code Antigravity 提供方插件 | 直接沿用标准 `agy` 插件安装、权限控制与界面 |
+| **技能** | 29 个（20 个共享 + 9 个组件技能，含 `lcx-*`） | **35 个**（28 个锁定上游 + 7 个宿主技能） | 完整对应全部 29 个 LazyCodex 技能（`lcx-*` → `doctor`、`report-bug`、`contribute-bug-fix`），并额外提供 6 个 Senpi 技能（`give-me-tips`、`hyperplan`、`mass-ulw`、`omo-relay`、`onboarding`、`visualize`） |
+| **代理与路由** | 12 个内置角色 TOML + 托管 `default.toml`，支持按角色配置模型、推理强度与 `fast` 档位 | **20 个配置**（7 个 Senpi 官方角色 + 13 个辅助角色，含 `omo-lead`） | 角色覆盖更广，映射到 `agy` 档位（`inherit`、`flash`、`pro`）；不支持精确模型/推理强度锁定或 Senpi 类别门控 |
+| **MCP 服务器** | 4 个内置（`lsp`、`git_bash`、`context7`、`grep_app`） | **相同 4 个内置**（`lsp`、`git_bash`、`context7`、`grep_app`） | 增加 MCP roots 路径解析、长路径 POSIX `/tmp` 回退套接字以及 `.omo`/`.codex`/`~/.gemini` LSP 配置回退 |
+| **规则与编辑反馈** | `SessionStart`、`UserPromptSubmit`、`PostToolUse`（规则、`comment-checker`、LSP 诊断） | `SessionStart` + `PostToolUse` → `PreInvocation` 队列排空 | 支持规则 CLI、防 PID 复用的队列排空与嵌套 `AGENTS.md` 完整分片投递、`comment-checker`（含 `MultiEdit`）以及编辑和 LSP rename·format 后自动诊断 |
+| **Ultrawork 与续跑** | `UserPromptSubmit`（`ultrawork`、`ulw-loop` 引导）+ `Stop` 续跑 | `PreInvocation` 关键词钩子 + 空闲时单次 `Stop` 自动续跑 | 内置 Senpi `classify-input`、英/韩语提问与取消过滤以及 `mass-ulw`/`mulw` 别名；未提供独立 `ulw-loop` 引导钩子 |
+| **上游互操作** | `~/.omo/omo.jsonc`、`.omo`/`.codex` LSP 配置 | `~/.omo/omo.jsonc` 与 `.omo/omo.jsonc`、`.omo/boulder.json`（`import-boulder`、`--sync-boulder`）、`~/.omo/dags`、`.omo`/`.codex` LSP 回退 | 除 `agy` CLI 会话外，还会自动发现 T3 Code Antigravity ACP 会话存储 |
+| **宿主限制 / 未实现** | `PostCompact` 重置、`SubagentStop` 校验、`PreToolUse` 派生/预算守卫、线程标题清理、全局配置迁移、自动更新引导、PostHog 遥测 | `agy` 未暴露或有意省略 | 执行校验由工作区台账 + 门控审查代理承担；更新采用 `scripts/update.sh` / 可选 `OMO_AGY_UPDATE_CHECKOUT`，统计为本地可选（`OMO_AGY_LOCAL_METRICS=1`）；不含常驻 Senpi Kibitzer 与 RPC 调度器 |
+
 ## 体验示例
 
 ```sh
