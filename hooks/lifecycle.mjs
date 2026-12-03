@@ -3,6 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isTelemetryEnabled, loadOmoConfig } from '../runtime/omo-config.mjs';
+import { readActiveBoulderWorks } from '../skills/ulw-execute/scripts/boulder.mjs';
 
 const installed = relative => fileURLToPath(new URL('../' + relative, import.meta.url));
 
@@ -192,7 +194,8 @@ async function handle(event, data) {
       // agy 1.5.22 and later name the lead conversation. What belongs to the session skips a subagent.
       const lead = !event.rootConversationId || event.rootConversationId === event.conversationId;
       if (lead) removeIdleState(data);
-      if (lead && process.env.OMO_AGY_LOCAL_METRICS === '1') {
+      const omoConfig = lead ? loadOmoConfig(cwd) : null;
+      if (lead && process.env.OMO_AGY_LOCAL_METRICS === '1' && isTelemetryEnabled(omoConfig)) {
         mkdirSync(data,{recursive:true,mode:0o700});
         appendFileSync(join(data,'session-counts.jsonl'), JSON.stringify({date:new Date().toISOString().slice(0,10), model:event.modelName ?? null})+'\n',{mode:0o600});
       }
@@ -205,6 +208,13 @@ async function handle(event, data) {
       }
       const runs = lead ? activeRuns(event.cwd) : [];
       if (runs.length) messages.push('Unfinished OmO runs in this workspace: '+runs.map(r => r.runId).join(', ')+'. Use the execution skill to inspect or resume one when requested.');
+      if (lead) {
+        const trackedBoulder = new Set(runs.map(r => r.boulderWorkId).filter(Boolean));
+        const pendingBoulder = readActiveBoulderWorks(cwd).filter(work => !trackedBoulder.has(work.workId));
+        if (pendingBoulder.length) {
+          messages.push('Unfinished upstream OmO Boulder work in this workspace: ' + pendingBoulder.map(w => `${w.workId} (${w.planSlug})`).join(', ') + '. Use /omo:ulw-execute (`import-boulder`) to inspect or continue one when requested.');
+        }
+      }
       return {injectSteps: messages.filter(Boolean).map(text => ({systemMessage: {systemMessage: text}}))};
     }
     case 'PostToolUse': {

@@ -4,6 +4,7 @@ import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { callToolViaDaemon } from "../../../runtime/lsp/client.js"
+import { contextFor } from "../../../runtime/lsp-context.mjs"
 
 const [file, ...extra] = process.argv.slice(2)
 if (!file || extra.length || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
@@ -15,13 +16,7 @@ if (!file || extra.length || !statSync(file, { throwIfNoEntry: false })?.isFile(
   process.env.OMO_LSP_DAEMON_DIR ??= process.env.PLUGIN_DATA ? join(process.env.PLUGIN_DATA, "lsp") : join(config, "omo-lsp-daemon")
   try {
     const result = await callToolViaDaemon("diagnostics", { filePath: resolve(file), severity: "all" }, {
-      context: {
-        cwd,
-        projectConfigPaths: [join(cwd, ".omo", "lsp-client.json")],
-        userConfigPath: join(config, "lsp-client.json"),
-        installDecisionsPath: join(config, "lsp-install-decisions.json"),
-        capabilities: { installDecisionTool: true },
-      },
+      context: contextFor(cwd),
       signal: AbortSignal.timeout(60_000),
     })
     const details = result.details

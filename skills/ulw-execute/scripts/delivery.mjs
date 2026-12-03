@@ -6,7 +6,7 @@ import { readText, required } from './journal.mjs'
 
 export function options(args = []) {
   const { values: v } = parseArgs({ args, options: {
-    light: { type: 'boolean' }, 'make-pr': { type: 'boolean' }, ship: { type: 'boolean' },
+    light: { type: 'boolean' }, 'make-pr': { type: 'boolean' }, ship: { type: 'boolean' }, 'sync-boulder': { type: 'boolean' },
     authorization: { type: 'string' }, repo: { type: 'string' }, 'head-repo': { type: 'string' }, base: { type: 'string' }, worktree: { type: 'string' },
   } })
   const delivery = v.ship ? 'ship' : v['make-pr'] ? 'make-pr' : 'direct'
@@ -18,7 +18,8 @@ export function options(args = []) {
   } else if (v.authorization || v.repo || v.base || v['head-repo']) throw new Error('Select --make-pr or --ship for external delivery')
   if (v.worktree && !isAbsolute(v.worktree)) throw new Error('--worktree requires an absolute path')
   return { profile: v.light ? 'light' : 'full', delivery, authorization: v.authorization ?? null,
-    repo: v.repo ?? null, headRepo: v['head-repo'] ?? v.repo ?? null, base: v.base ?? null, existingWorktree: v.worktree ?? null }
+    repo: v.repo ?? null, headRepo: v['head-repo'] ?? v.repo ?? null, base: v.base ?? null, existingWorktree: v.worktree ?? null,
+    ...(v['sync-boulder'] ? { syncBoulder: true } : {}) }
 }
 
 export function lanes(events) {

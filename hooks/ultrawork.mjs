@@ -1,5 +1,6 @@
 import { open, readFile } from "node:fs/promises";
 import process from "node:process";
+import { isUltraworkEnabled, loadOmoConfig } from "../runtime/omo-config.mjs";
 import { classifyUltraworkInput } from "../runtime/senpi/classify-input.mjs";
 
 const HOOK_MARKER = "OMO_ULTRAWORK_HOOK_MARKER_V1";
@@ -10,6 +11,7 @@ async function buildHookOutput(input) {
     input === undefined ||
     input.invocationNum !== 0 ||
     !isExplicitUltraworkRequest(input.lastUserInput) ||
+    !isUltraworkEnabled(loadOmoConfig(typeof input.cwd === "string" ? input.cwd : undefined)) ||
     (await wasInjectedForCurrentUserInput(input.transcriptPath))
   ) {
     return "{}";
