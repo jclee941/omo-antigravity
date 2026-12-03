@@ -94,10 +94,23 @@ function touchedFiles(event) {
 
 function commentFeedback(input, file) {
   if (file.name === 'read' || file.byLanguageServer) return '';
-  const tool = file.name === 'write' ? 'Write' : 'Edit';
-  const payload = { ...input, tool_name: tool, tool_input: file.name === 'write'
-    ? {file_path:file.path, content:file.args.Content}
-    : {file_path:file.path, old_string:file.args.Target, new_string:file.args.Replacement} };
+  const filePath = resolve(input.cwd, file.path);
+  let tool = 'Edit';
+  let toolInput;
+  if (file.name === 'write') {
+    tool = 'Write';
+    toolInput = {file_path:filePath, content:file.args.Content};
+  } else if (Array.isArray(file.args.Edits)) {
+    const edits = file.args.Edits
+      .filter(item => item && typeof item.Replacement === 'string')
+      .map(item => ({old_string: typeof item.Target === 'string' ? item.Target : '', new_string: item.Replacement}));
+    if (!edits.length) return '';
+    tool = 'MultiEdit';
+    toolInput = {file_path:filePath, edits};
+  } else {
+    toolInput = {file_path:filePath, old_string:file.args.Target, new_string:file.args.Replacement};
+  }
+  const payload = { ...input, tool_name: tool, tool_input: toolInput };
   const result = spawnSync('comment-checker', ['check'], {
     input:JSON.stringify(payload), encoding:'utf8', timeout:2500, maxBuffer:64000
   });

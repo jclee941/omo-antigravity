@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -205,4 +205,79 @@ test('continuation only touches a named actionable run and respects cancellation
   assert.deepEqual(invoke('Stop',{...event,terminationReason:'USER_CANCELED'}),{});
   work('block','r1','1','Waiting for the test fixture');
   assert.deepEqual(invoke('Stop',event),{});
+});
+
+test('multi-edit edit_file sends MultiEdit payload to comment-checker', t => {
+  const {cwd,data,invoke} = fixture(t);
+  const bin = join(data,'bin');
+  mkdirSync(bin,{recursive:true});
+  const stub = join(bin,'comment-checker');
+  writeFileSync(stub, [
+    '#!/usr/bin/env node',
+    'import { readFileSync } from "node:fs";',
+    'const payload = JSON.parse(readFileSync(0,"utf8"));',
+    'if (payload.tool_name === "MultiEdit" && Array.isArray(payload.tool_input?.edits) && payload.tool_input.edits.length === 2) {',
+    '  process.stderr.write("MULTI_EDIT_OK:" + payload.tool_input.file_path + ":" + payload.tool_input.edits[1].new_string);',
+    '  process.exit(2);',
+    '}',
+    'process.exit(0);',
+  ].join('\n'));
+  chmodSync(stub, 0o755);
+  const target = join(cwd,'multi.js');
+  writeFileSync(target,'const a = 1;\nconst b = 2;\n');
+  const event = {toolCall:{name:'edit_file',args:{Path:'multi.js',Edits:[
+    {Target:'const a = 1;',Replacement:'// set a\nconst a = 1;'},
+    {Target:'const b = 2;',Replacement:'// set b\nconst b = 2;'},
+  ]}}};
+  invoke('PostToolUse', event, {OMO_AGY_EDIT_DIAGNOSTICS:'0', PATH:bin + delimiter + (process.env.PATH ?? '')});
+  const delivered = JSON.stringify(invoke('PreInvocation'));
+  assert.match(delivered, /MULTI_EDIT_OK:.*multi\.js:\/\/ set b/);
+});
+
+test('shared long PLUGIN_DATA LSP daemon stays reachable across different per-run TMPDIRs', {
+  skip: spawnSync('clangd',['--version']).status !== 0 && 'requires clangd',
+}, t => {
+  const {cwd,data} = fixture(t);
+  const longData = join(data, 'provider-profile-' + 'a'.repeat(80), 'antigravity-acp', 'plugin_data', 'omo');
+  const tmpA = join(data, 'run-aaa111');
+  const tmpB = join(data, 'run-bbb222');
+  mkdirSync(longData, {recursive:true});
+  mkdirSync(tmpA, {recursive:true});
+  mkdirSync(tmpB, {recursive:true});
+  t.after(() => {
+    const vdir = join(longData, 'lsp', 'v0.1.0');
+    try {
+      const owner = JSON.parse(readFileSync(join(vdir, 'daemon.owner'), 'utf8'));
+      if (typeof owner?.pid === 'number') {
+        try { process.kill(owner.pid, 'SIGTERM'); } catch {}
+      }
+      if (typeof owner?.endpoint?.path === 'string' && owner.endpoint.path.startsWith('/tmp/omo-lsp-')) {
+        rmSync(join(owner.endpoint.path, '..'), {recursive:true, force:true});
+      }
+    } catch {}
+  });
+  writeFileSync(join(cwd,'broken.c'),'int main(void) { return missing_cross_run; }\n');
+  const hook = fileURLToPath(new URL('./lifecycle.mjs', import.meta.url));
+  const event = {cwd, conversationId:'cross-tmp', hookEventName:'PostToolUse',
+    toolCall:{name:'edit_file',args:{Path:'broken.c',Target:'0',Replacement:'missing_cross_run'}}};
+
+  function runWithTmp(runTmp, hookEventName, extra = {}) {
+    const call = spawnSync(process.execPath, [hook], {
+      cwd: data,
+      input: JSON.stringify({...event, hookEventName, ...extra}),
+      encoding: 'utf8',
+      env: {...process.env, HOME:data, PLUGIN_DATA:longData, TMPDIR:runTmp, OMO_AGY_EDIT_DIAGNOSTICS:undefined},
+    });
+    assert.equal(call.status, 0, call.stderr);
+    return JSON.parse(call.stdout);
+  }
+
+  runWithTmp(tmpA, 'PostToolUse');
+  const first = JSON.stringify(runWithTmp(tmpA, 'PreInvocation'));
+  assert.match(first, /undeclared.*missing_cross_run/i);
+
+  runWithTmp(tmpB, 'PostToolUse', {conversationId:'cross-tmp-2'});
+  const second = JSON.stringify(runWithTmp(tmpB, 'PreInvocation', {conversationId:'cross-tmp-2'}));
+  assert.match(second, /undeclared.*missing_cross_run/i);
+  assert.doesNotMatch(second, /LSP daemon unreachable/);
 });

@@ -12,7 +12,7 @@ if (!file || extra.length || !statSync(file, { throwIfNoEntry: false })?.isFile(
 } else {
   const cwd = process.cwd()
   const config = join(homedir(), ".gemini", "config")
-  process.env.OMO_LSP_DAEMON_DIR ??= join(config, "omo-lsp-daemon")
+  process.env.OMO_LSP_DAEMON_DIR ??= process.env.PLUGIN_DATA ? join(process.env.PLUGIN_DATA, "lsp") : join(config, "omo-lsp-daemon")
   try {
     const result = await callToolViaDaemon("diagnostics", { filePath: resolve(file), severity: "all" }, {
       context: {
