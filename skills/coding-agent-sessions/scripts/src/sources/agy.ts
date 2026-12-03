@@ -20,9 +20,15 @@ type Transcript = {
 }
 
 export const scanAgy: Scanner = async (ctx) => {
-  const roots = sourceRoots([join(ctx.env.home, ".gemini", "antigravity-cli")], ctx.roots, [
+  const t3AcpRoots = glob(
+    join(ctx.env.home, ".t3", "userdata", "providers", "antigravity"),
+    "*/antigravity-acp",
+    "dirs",
+  )
+  const roots = sourceRoots([join(ctx.env.home, ".gemini", "antigravity-cli"), ...t3AcpRoots], ctx.roots, [
     ".gemini/antigravity-cli",
     "antigravity-cli",
+    "antigravity-acp",
   ])
   return (await flatParallel(roots, ctx.workers, scanRoot)).slice()
 }
