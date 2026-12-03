@@ -94,19 +94,51 @@ export function sanitizeRunIdFromWorkId(workId) {
   return slug
 }
 
-function readRawBoulder(cwd) {
+function readRawBoulder(cwd, { strict = false } = {}) {
   const omoDir = join(cwd, '.omo')
   const dirStat = lstatSync(omoDir, { throwIfNoEntry: false })
-  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
-  const filePath = join(omoDir, 'boulder.json')
-  const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
-  if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) return null
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
-  } catch {
+  if (!dirStat) return null
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    if (strict) assertRegularOrMissing(omoDir, 'dir')
     return null
   }
+  const filePath = join(omoDir, 'boulder.json')
+  const fileStat = lstatSync(filePath, { throwIfNoEntry: false })
+  if (!fileStat) return null
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    if (strict) assertRegularOrMissing(filePath, 'file')
+    return null
+  }
+  let raw
+  try {
+    raw = readFileSync(filePath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    if (strict) throw new Error('Refused to overwrite unreadable Boulder state: ' + filePath)
+    return null
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    if (strict) throw new Error('Refused to overwrite unreadable Boulder state (invalid JSON): ' + filePath)
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (strict) throw new Error('Refused to overwrite invalid Boulder state (expected JSON object): ' + filePath)
+    return null
+  }
+  if (strict && parsed.works !== undefined) {
+    if (!parsed.works || typeof parsed.works !== 'object' || Array.isArray(parsed.works)) {
+      throw new Error('Refused to overwrite invalid Boulder state (expected works object): ' + filePath)
+    }
+    for (const [key, value] of Object.entries(parsed.works)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('Refused to overwrite invalid Boulder work entry for ' + key + ': ' + filePath)
+      }
+    }
+  }
+  return parsed
 }
 
 function normalizeWork(workId, entry, activeWorkId) {
@@ -209,7 +241,7 @@ export function assertBoulderWorkCompatible(cwd, workId, planSlug, { allowComple
   if (!assertRegularOrMissing(omoDir, 'dir')) return
   const filePath = join(omoDir, 'boulder.json')
   if (!assertRegularOrMissing(filePath, 'file')) return
-  const existing = readRawBoulder(cwd)
+  const existing = readRawBoulder(cwd, { strict: true })
   if (!existing) return
   let prior = null
   if (existing.works && typeof existing.works === 'object' && !Array.isArray(existing.works)) {
@@ -234,7 +266,7 @@ export function syncBoulderWork(cwd, { workId, planSlug, status, worktreePath = 
     assertRegularOrMissing(omoDir, 'dir')
     assertRegularOrMissing(filePath, 'file')
 
-    const existing = readRawBoulder(cwd) ?? {}
+    const existing = readRawBoulder(cwd, { strict: true }) ?? {}
     const now = new Date().toISOString()
     const works = {}
 

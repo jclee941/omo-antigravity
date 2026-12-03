@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -95,6 +95,21 @@ test('lsp-context preserves .omo primary priority and falls back to upstream .co
   mkdirSync(join(home, '.gemini', 'config'), { recursive: true });
   writeFileSync(join(home, '.gemini', 'config', 'lsp-client.json'), '{}');
   assert.equal(contextFor(cwd, home).userConfigPath, join(home, '.gemini', 'config', 'lsp-client.json'));
+
+  if (process.platform !== 'win32') {
+    const outside = join(dir, 'outside');
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(cwd, '.codex'));
+    assert.deepEqual(contextFor(cwd, home).projectConfigPaths, [
+      join(cwd, '.omo', 'lsp-client.json'),
+    ]);
+
+    // Primary .omo path must remain unfiltered so outside-workspace validation still rejects it.
+    symlinkSync(outside, join(cwd, '.omo'));
+    assert.deepEqual(contextFor(cwd, home).projectConfigPaths, [
+      join(cwd, '.omo', 'lsp-client.json'),
+    ]);
+  }
 });
 
 test('omo_lsp MCP applies upstream .codex project and ~/.omo user config fallbacks across workspace roots', async t => {
@@ -169,6 +184,88 @@ test('omo_lsp MCP applies upstream .codex project and ~/.omo user config fallbac
 
   assert.match(statusText, /custom-omo-user:.*source=user;.*\.omouser/);
   assert.match(statusText, /pyright:.*source=project;.*\.codexproj/);
+
+  // A workspace whose .codex directory is symlinked outside the workspace must still work with its valid primary .omo/lsp-client.json.
+  if (process.platform !== 'win32') {
+    const wsUnsafeCodex = join(dir, 'ws-unsafe-codex');
+    const outside = join(dir, 'outside-codex');
+    mkdirSync(join(wsUnsafeCodex, '.omo'), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(wsUnsafeCodex, '.codex'));
+    writeFileSync(join(wsUnsafeCodex, '.omo', 'lsp-client.json'), JSON.stringify({
+      lsp: {
+        pyright: { priority: 100, extensions: ['.py', '.omoproj'] },
+      },
+    }));
+    const probeFile = join(wsUnsafeCodex, 'probe.txt');
+    writeFileSync(probeFile, 'hello\n');
+
+    const child2 = spawn(process.execPath, [join(root, 'runtime/lsp/cli.js'), 'mcp'], {
+      cwd: wsUnsafeCodex,
+      env: {
+        ...process.env,
+        HOME: home,
+        OMO_LSP_DAEMON_DIR: daemonDir,
+        LSP_TOOLS_MCP_PROJECT_CONFIG: '.omo/lsp-client.json',
+        LSP_TOOLS_MCP_USER_CONFIG: '.gemini/config/lsp-client.json',
+        LSP_TOOLS_MCP_INSTALL_DECISIONS: '.gemini/config/lsp-install-decisions.json',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    t.after(() => child2.kill());
+
+    const rl2 = createInterface({ input: child2.stdout });
+    const send2 = msg => child2.stdin.write(JSON.stringify(msg) + '\n');
+    const statusText2 = await new Promise((resolveStatus, rejectStatus) => {
+      const timer = setTimeout(() => rejectStatus(new Error('omo_lsp MCP status (unsafe .codex) timed out')), 10000);
+      rl2.on('line', line => {
+        const msg = JSON.parse(line);
+        if (msg.method === 'roots/list') {
+          send2({ jsonrpc: '2.0', id: msg.id, result: { roots: [{ uri: 'file://' + wsUnsafeCodex, name: 'ws-unsafe-codex' }] } });
+          return;
+        }
+        if (msg.id === 1) {
+          send2({ jsonrpc: '2.0', method: 'notifications/initialized' });
+          send2({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'status', arguments: {} } });
+        } else if (msg.id === 2) {
+          clearTimeout(timer);
+          if (msg.error || msg.result?.isError) {
+            rejectStatus(new Error(JSON.stringify(msg)));
+          } else {
+            resolveStatus(msg.result?.content?.[0]?.text ?? '');
+          }
+        }
+      });
+      send2({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: { roots: {} }, clientInfo: { name: 'test', version: '1' } },
+      });
+    });
+    assert.match(statusText2, /pyright:.*source=project;.*\.omoproj/);
+
+    // Direct daemon client using contextFor() must also succeed when .codex escapes cwd, and still reject when .omo escapes cwd.
+    const { callToolViaDaemon } = await import('../runtime/lsp/client.js');
+    const prevDaemonDir = process.env.OMO_LSP_DAEMON_DIR;
+    process.env.OMO_LSP_DAEMON_DIR = daemonDir;
+    try {
+      const directStatus = await callToolViaDaemon('status', {}, { context: contextFor(wsUnsafeCodex, home) });
+      assert.equal(directStatus.isError, false);
+      assert.match(directStatus.content.map(part => part.text).join('\n'), /pyright:.*source=project;.*\.omoproj/);
+
+      const wsUnsafeOmo = join(dir, 'ws-unsafe-omo');
+      mkdirSync(wsUnsafeOmo, { recursive: true });
+      symlinkSync(outside, join(wsUnsafeOmo, '.omo'));
+      await assert.rejects(
+        callToolViaDaemon('status', {}, { context: contextFor(wsUnsafeOmo, home) }),
+        /Project LSP config path must be inside cwd/,
+      );
+    } finally {
+      if (prevDaemonDir === undefined) delete process.env.OMO_LSP_DAEMON_DIR;
+      else process.env.OMO_LSP_DAEMON_DIR = prevDaemonDir;
+    }
+  }
 });
 
 test('LSP client reuses a live legacy owner socket across TMPDIRs and ignores dead or non-socket owners', {

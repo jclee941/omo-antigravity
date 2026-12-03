@@ -836,6 +836,14 @@ function parseLspRequestContext(value) {
     capabilities
   };
 }
+function isSafeProjectFallback(cwd, candidate) {
+  try {
+    const canonical = canonicalCwd(cwd);
+    return isPathInside(canonical, canonicalizeExistingOrNearestAncestor(candidate));
+  } catch {
+    return false;
+  }
+}
 function translateProjectConfigEnv(value, cwd) {
   if (value === undefined || value.length === 0)
     return [join(cwd, ".codex", "lsp-client.json")];
@@ -844,7 +852,7 @@ function translateProjectConfigEnv(value, cwd) {
   const omoRel = rawEntries.some((entry) => !isAbsolute(entry) && entry.replaceAll("\\", "/") === ".omo/lsp-client.json");
   if (omoRel) {
     const codexFallback = join(cwd, ".codex", "lsp-client.json");
-    if (!paths.includes(codexFallback))
+    if (!paths.includes(codexFallback) && isSafeProjectFallback(cwd, codexFallback))
       paths.push(codexFallback);
   }
   return paths;

@@ -396,6 +396,19 @@ test('start --sync-boulder mirrors Antigravity run lifecycle to .omo/boulder.jso
   assert.equal(intact.works['upstream-done'].ended_at, '2026-12-03T01:00:00Z')
   assert.deepEqual((await work.json(workflow, 'active')).runs, [])
 
+  // Malformed, truncated, or non-object .omo/boulder.json must be refused without overwriting it or creating an orphan run.
+  const truncatedBoulder = '{"schema_version":2,"works":{"keep":{"plan_name":"gamma"'
+  await writeFile(boulderPath, truncatedBoulder)
+  await assert.rejects(work.cli(workflow, 'start', 'gamma-corrupt', 'gamma', '--sync-boulder'), /unreadable Boulder state/)
+  assert.equal(await readFile(boulderPath, 'utf8'), truncatedBoulder)
+  assert.deepEqual((await work.json(workflow, 'active')).runs, [])
+
+  const badWorksBoulder = '{"schema_version":2,"works":[]}'
+  await writeFile(boulderPath, badWorksBoulder)
+  await assert.rejects(work.cli(workflow, 'start', 'gamma-corrupt', 'gamma', '--sync-boulder'), /invalid Boulder state/)
+  assert.equal(await readFile(boulderPath, 'utf8'), badWorksBoulder)
+  assert.deepEqual((await work.json(workflow, 'active')).runs, [])
+
   // Symlinked .omo/boulder.json must be refused cleanly without creating an orphan run.
   const external = await workspace(t)
   const outside = join(external.cwd, 'escape.json')
