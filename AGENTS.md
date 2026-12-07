@@ -58,4 +58,4 @@ Run `bash scripts/smoke-test.sh` for changes to packaged paths, hooks or MCP sta
 It uses a temporary profile. For signed-in agent behavior use the live fixtures in the [scripts guide](scripts/AGENTS.md).
 Use [docs/compatibility.md](docs/compatibility.md) to distinguish discovered components from paths exercised against a real host.
 
-The [auto-merge workflow](.github/workflows/auto-merge.yml) requests `@codex review` on push or reopen and enables squash merge for ready, same-repository PRs to `main` authored by the owner once required checks — including [Codex review](.github/workflows/codex-review.yml) for the current head commit — pass. Keep work in draft while it needs further edits.
+The [auto-merge workflow](.github/workflows/auto-merge.yml) enables squash merge for ready, same-repository PRs to `main` authored by the owner once required checks pass. Keep work in draft while it needs further edits.
