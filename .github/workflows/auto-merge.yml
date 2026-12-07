@@ -18,12 +18,6 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Request a fresh Codex review after a push or reopen
-        if: github.event.action == 'synchronize' || github.event.action == 'reopened'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body '@codex review'
       - name: Enable squash merge once required checks and reviews pass
         env:
           GH_TOKEN: ${{ github.token }}
